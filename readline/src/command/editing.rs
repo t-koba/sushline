@@ -199,19 +199,34 @@ where
                 // negative-count rule is inferred; paired cases are in
                 // `readline/tests/oracle/editing.rs`.
                 let count: u32 = if raw < 0 { 0 } else { raw as u32 };
+                let control = key.iter().any(u8::is_ascii_control);
+                let text = std::str::from_utf8(key).ok();
                 let overwrites = state.overwrite_mode
                     && state.buffer.point() < state.buffer.len_bytes()
-                    && !key.iter().any(|byte| byte.is_ascii_control())
-                    && (std::str::from_utf8(key).is_ok() || self.char_motion_is_bytewise());
+                    && !control
+                    && (text.is_some() || self.char_motion_is_bytewise());
                 state.record_insert_undo(
                     count == 1 && key.len() == 1,
                     self.keymap.current_builtin() == KeyMapName::ViInsert,
                     overwrites,
                 );
-                if key.iter().any(|byte| byte.is_ascii_control()) {
+                if !state.overwrite_mode {
+                    // Explicitly bound ASCII controls and raw bytes insert verbatim;
+                    // otherwise skip Unicode controls as in overwrite mode.
+                    if !control
+                        && let Some(text) = text
+                        && text.chars().any(char::is_control)
+                    {
+                        let printable: String =
+                            text.chars().filter(|ch| !ch.is_control()).collect();
+                        state
+                            .buffer
+                            .insert_repeated_bytes(printable.as_bytes(), count);
+                    } else {
+                        state.buffer.insert_repeated_bytes(key, count);
+                    }
+                } else if control {
                     for _ in 0..count {
-                        // Bytewise overwrite applies to printable keys; GNU
-                        // still inserts control bytes into the line.
                         // GNU inserts control bytes in vi replace mode
                         // instead of overwriting. Backspace rings while no
                         // printable step exists, otherwise it removes the
@@ -219,22 +234,16 @@ where
                         let start = state.buffer.byte_point();
                         state.buffer.insert_bytes(key);
                         state.record_inserted_overwrite_bytes(start, key);
-                        if state.overwrite_mode {
-                            state.mark_noop_undo_if_unchanged();
-                        }
+                        state.mark_noop_undo_if_unchanged();
                     }
-                    state.record_vi_insert_bytes(key);
-                    state.after_self_insert();
-                    return Ok(EditorOutcome::Continue);
-                }
-                if let Ok(text) = std::str::from_utf8(key) {
+                } else if let Some(text) = text {
                     for _ in 0..count {
                         for ch in text.chars() {
                             if !ch.is_control() {
                                 let mut encoded = [0u8; 4];
                                 let bytes = ch.encode_utf8(&mut encoded).as_bytes();
                                 let start = state.buffer.byte_point();
-                                if state.overwrite_mode && start < state.buffer.len_bytes() {
+                                if start < state.buffer.len_bytes() {
                                     if self.char_motion_is_bytewise() {
                                         // GNU tracks each raw byte of a
                                         // multibyte key as its own replace
@@ -265,33 +274,32 @@ where
                                     state.buffer.insert_char(ch);
                                     state.record_overwrite_step(start, Vec::new(), bytes);
                                 }
-                                if state.overwrite_mode {
-                                    state.mark_noop_undo_if_unchanged();
-                                }
+                                state.mark_noop_undo_if_unchanged();
                             }
                         }
                     }
-                    state.record_vi_insert_bytes(key);
-                    if self.variable_is_on("blink-matching-paren") {
-                        self.blink_matching_paren(state, text)?;
+                } else if self.char_motion_is_bytewise() {
+                    for _ in 0..count {
+                        let start = state.buffer.byte_point();
+                        let end = (start + key.len()).min(state.buffer.len_bytes());
+                        let replaced = state.buffer.as_bytes()[start..end].to_vec();
+                        self.overwrite_bytes_bytewise(state, key);
+                        state.record_overwrite_step(start, replaced, key);
                     }
+                    state.mark_noop_undo_if_unchanged();
                 } else {
                     for _ in 0..count {
                         let start = state.buffer.byte_point();
-                        if state.overwrite_mode && self.char_motion_is_bytewise() {
-                            let end = (start + key.len()).min(state.buffer.as_bytes().len());
-                            let replaced = state.buffer.as_bytes()[start..end].to_vec();
-                            self.overwrite_bytes_bytewise(state, key);
-                            state.record_overwrite_step(start, replaced, key);
-                        } else {
-                            state.buffer.insert_bytes(key);
-                            state.record_overwrite_step(start, Vec::new(), key);
-                        }
+                        state.buffer.insert_bytes(key);
+                        state.record_overwrite_step(start, Vec::new(), key);
                     }
-                    if state.overwrite_mode && self.char_motion_is_bytewise() {
-                        state.mark_noop_undo_if_unchanged();
-                    }
-                    state.record_vi_insert_bytes(key);
+                }
+                state.record_vi_insert_bytes(key);
+                if !control
+                    && let Some(text) = text
+                    && self.variable_is_on("blink-matching-paren")
+                {
+                    self.blink_matching_paren(state, text)?;
                 }
                 state.after_self_insert();
                 Ok(EditorOutcome::Continue)
@@ -609,9 +617,7 @@ where
                     self.keymap.current_builtin() == KeyMapName::ViInsert,
                     false,
                 );
-                for _ in 0..count {
-                    state.buffer.insert_char('\t');
-                }
+                state.buffer.insert_repeated_bytes(b"\t", count);
                 state.after_self_insert();
             }
             "tilde-expand" | "vi-tilde-expand" => {

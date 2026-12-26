@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use super::{EditorState, repeat};
+use super::{EditorState, repeat_count};
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct KillRingState {
@@ -117,15 +117,14 @@ impl EditorState {
     }
 
     fn yank_from_index(&mut self, index: usize, repeat_yank: bool) {
-        let text = self.kill.kill_ring[index].clone();
         let start = self.buffer.point();
-        if repeat_yank {
-            repeat(self, |state| {
-                state.buffer.insert_bytes(&text);
-            });
+        let count = if repeat_yank {
+            repeat_count(self.take_numeric_arg())
         } else {
-            self.buffer.insert_bytes(&text);
-        }
+            1
+        };
+        self.buffer
+            .insert_repeated_bytes(&self.kill.kill_ring[index], count);
         self.kill.last_yank = Some(YankState {
             start,
             end: self.buffer.point(),
@@ -165,9 +164,8 @@ impl EditorState {
                 .get(&register.to_ascii_lowercase())
                 .cloned()
         {
-            repeat(self, |state| {
-                state.buffer.insert_bytes(&text);
-            });
+            let count = repeat_count(self.take_numeric_arg());
+            self.buffer.insert_repeated_bytes(&text, count);
             self.kill.last_yank = None;
             self.leave_point_on_put(start, bytewise);
             self.note_history_edit();

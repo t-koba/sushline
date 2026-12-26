@@ -273,6 +273,23 @@ impl LineBuffer {
         self.point = point + bytes.len();
     }
 
+    /// Insert all copies with one shift of the suffix, without building a
+    /// second copy of the repeated text.
+    pub(crate) fn insert_repeated_bytes(&mut self, bytes: &[u8], count: u32) {
+        if count == 1 {
+            return self.insert_bytes(bytes);
+        }
+        let len = bytes
+            .len()
+            .checked_mul(count as usize)
+            .expect("capacity overflow");
+        let point = self.point.min(self.bytes.len());
+        self.invalidate_len_chars();
+        self.bytes
+            .splice(point..point, bytes.iter().copied().cycle().take(len));
+        self.point = point + len;
+    }
+
     /// Replace the GNU character at point, including any combining marks.
     pub fn replace_char_at_point_bytes(&mut self, bytes: &[u8]) -> bool {
         let Some(end) = self.next_grapheme_boundary_checked(self.point) else {

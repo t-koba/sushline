@@ -869,10 +869,8 @@ where
                             b'A' => state.buffer.move_end(),
                             _ => {}
                         }
-                        let count = explicit.unwrap_or(1).max(1) as usize;
-                        for _ in 0..count {
-                            state.buffer.insert_bytes(insert.text);
-                        }
+                        let count = explicit.unwrap_or(1).max(1) as u32;
+                        state.buffer.insert_repeated_bytes(insert.text, count);
                         if state.buffer.point() > 0 {
                             state.move_backward_unit(bytewise);
                         }

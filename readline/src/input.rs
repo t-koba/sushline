@@ -760,46 +760,50 @@ where
             self.keymap.current_builtin() == KeyMapName::ViInsert,
             overwrites,
         );
-        for _ in 0..count {
-            let start = state.buffer.byte_point();
-            // A quoted single byte is inserted, never overwritten, in vi
-            // replace mode; backspace rings at the replace origin or removes
-            // the trailing insertion after printable replace steps.
-            if state.overwrite_mode && state.input.quoted_single_byte {
-                state.buffer.insert_bytes(bytes);
-                state.record_inserted_overwrite_bytes(start, bytes);
-                continue;
-            }
-            // In bytewise overwrite mode unquoted literal bytes and the tail
-            // of a quoted multibyte key overwrite raw bytes one at a time,
-            // while a single quoted byte is inserted. Non-bytewise modes keep
-            // whole-character overwrite.
-            if state.overwrite_mode && bytewise && raw_overwrite {
-                let end = (start + bytes.len()).min(state.buffer.as_bytes().len());
-                let replaced = state.buffer.as_bytes()[start..end].to_vec();
-                self.overwrite_bytes_bytewise(state, bytes);
-                state.record_overwrite_step(start, replaced, bytes);
-            } else if state.overwrite_mode && !bytewise {
-                for byte in bytes {
-                    let point = state.buffer.byte_point();
-                    let end = state
-                        .buffer
-                        .next_boundary(point)
-                        .unwrap_or(state.buffer.as_bytes().len());
-                    let replaced = state.buffer.as_bytes()[point..end].to_vec();
-                    if point < state.buffer.len_bytes() {
-                        let _ = state.buffer.delete_char_bytes();
-                    }
-                    state.buffer.replace_range_bytes(point, point, &[*byte]);
-                    state.record_overwrite_step(point, replaced, &[*byte]);
+        if !state.overwrite_mode {
+            state.buffer.insert_repeated_bytes(bytes, count);
+        } else {
+            for _ in 0..count {
+                let start = state.buffer.byte_point();
+                // A quoted single byte is inserted, never overwritten, in vi
+                // replace mode; backspace rings at the replace origin or removes
+                // the trailing insertion after printable replace steps.
+                if state.input.quoted_single_byte {
+                    state.buffer.insert_bytes(bytes);
+                    state.record_inserted_overwrite_bytes(start, bytes);
+                    continue;
                 }
-            } else {
-                state.buffer.insert_bytes(bytes);
-                state.record_overwrite_step(start, Vec::new(), bytes);
+                // In bytewise overwrite mode unquoted literal bytes and the tail
+                // of a quoted multibyte key overwrite raw bytes one at a time,
+                // while a single quoted byte is inserted. Non-bytewise modes keep
+                // whole-character overwrite.
+                if bytewise && raw_overwrite {
+                    let end = (start + bytes.len()).min(state.buffer.as_bytes().len());
+                    let replaced = state.buffer.as_bytes()[start..end].to_vec();
+                    self.overwrite_bytes_bytewise(state, bytes);
+                    state.record_overwrite_step(start, replaced, bytes);
+                } else if !bytewise {
+                    for byte in bytes {
+                        let point = state.buffer.byte_point();
+                        let end = state
+                            .buffer
+                            .next_boundary(point)
+                            .unwrap_or(state.buffer.as_bytes().len());
+                        let replaced = state.buffer.as_bytes()[point..end].to_vec();
+                        if point < state.buffer.len_bytes() {
+                            let _ = state.buffer.delete_char_bytes();
+                        }
+                        state.buffer.replace_range_bytes(point, point, &[*byte]);
+                        state.record_overwrite_step(point, replaced, &[*byte]);
+                    }
+                } else {
+                    state.buffer.insert_bytes(bytes);
+                    state.record_overwrite_step(start, Vec::new(), bytes);
+                }
             }
-        }
-        if state.overwrite_mode && bytewise && raw_overwrite {
-            state.mark_noop_undo_if_unchanged();
+            if bytewise && raw_overwrite {
+                state.mark_noop_undo_if_unchanged();
+            }
         }
         state.record_vi_insert_bytes(bytes);
         state.after_self_insert();

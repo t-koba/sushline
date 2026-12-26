@@ -704,14 +704,14 @@ fn newest_event_words(
     let entry = newest_entry(history).ok_or_else(|| event_not_found(kind as char))?;
     match kind {
         b'*' => {
-            let arguments = word_slices(&entry.line_bytes, policy)
+            let arguments = command_words(&entry.line_bytes, policy)
                 .skip(1)
                 .collect::<Vec<_>>()
                 .join(&b' ');
             Ok((arguments, start + 1))
         }
         b'$' => {
-            let last_arg = word_slices(&entry.line_bytes, policy)
+            let last_arg = command_words(&entry.line_bytes, policy)
                 .last()
                 .ok_or_else(|| event_not_found('$'))?
                 .to_vec();
@@ -836,7 +836,7 @@ fn select_history_words(
         let index = selector(spec)?;
         return history_arg_extract(index, index, line, policy).ok_or_else(bad_spec);
     }
-    let words: Vec<_> = word_slices(line, policy).collect();
+    let words: Vec<_> = command_words(line, policy).collect();
     let last = words.len().checked_sub(1).ok_or_else(bad_spec)?;
     let resolve = |token: &[u8]| selector(token)?.resolve(words.len()).ok_or_else(bad_spec);
     if spec == b"*" {
@@ -1011,15 +1011,19 @@ fn read_history_substitution_part(
     (part, idx)
 }
 
-/// Split a history line into words, retaining quotes, escapes and operators.
-/// Use [`history_arg_extract`] to copy only the selected arguments.
-pub fn command_words(line: &[u8], policy: &HistoryExpansionPolicy) -> Vec<Vec<u8>> {
-    word_slices(line, policy).map(<[u8]>::to_vec).collect()
+/// Iterate over borrowed history words, retaining quotes, escapes and operators.
+/// Use [`history_tokenize`] to own every word or [`history_arg_extract`] to
+/// copy only a selected argument or range.
+pub fn command_words<'a>(
+    line: &'a [u8],
+    policy: &HistoryExpansionPolicy,
+) -> impl Iterator<Item = &'a [u8]> {
+    command_word_spans(line, policy).map(|(start, end)| &line[start..end])
 }
 
-/// Tokenize a history line with the same rules as [`command_words`].
+/// Collect the words from [`command_words`] as owned byte strings.
 pub fn history_tokenize(line: &[u8], policy: &HistoryExpansionPolicy) -> Vec<Vec<u8>> {
-    command_words(line, policy)
+    command_words(line, policy).map(<[u8]>::to_vec).collect()
 }
 
 /// A numeric word position or an explicit selector for the final word.
@@ -1059,7 +1063,7 @@ pub fn history_arg_extract(
     policy: &HistoryExpansionPolicy,
 ) -> Option<Vec<u8>> {
     let (first, last) = (first.into(), last.into());
-    let mut words = word_slices(line, policy);
+    let mut words = command_words(line, policy);
     if first == last {
         return match first {
             HistoryWordIndex::Index(index) => words.nth(index),
@@ -1074,13 +1078,6 @@ pub fn history_arg_extract(
         return Some(Vec::new());
     }
     Some(words[first..=last].join(&b' '))
-}
-
-fn word_slices<'a>(
-    line: &'a [u8],
-    policy: &HistoryExpansionPolicy,
-) -> impl Iterator<Item = &'a [u8]> {
-    command_word_spans(line, policy).map(|(start, end)| &line[start..end])
 }
 
 fn command_word_spans(

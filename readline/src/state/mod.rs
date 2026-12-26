@@ -569,7 +569,7 @@ mod tests {
         state.search.last_non_incremental_search_match_index = Some(1);
         state.completion.last_yank_arg = Some(LastYankArgState {
             history_index: 2,
-            arg: -1,
+            arg: crate::HistoryWordIndex::Last,
             range: None,
         });
         state.search.reverse_search = Some(ReverseSearchState {

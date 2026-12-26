@@ -4806,7 +4806,7 @@ fn insertion_quote_probe_decides_candidate_assembly() {
 }
 
 #[test]
-fn dynamic_history_noop_undo_in_first_line_keeps_remaining_lines() {
+fn dynamic_history_visits_each_retained_line_once_after_noop_undo_and_trim() {
     struct NoopUndoShellWords {
         calls: usize,
     }
@@ -4821,6 +4821,7 @@ fn dynamic_history_noop_undo_in_first_line_keeps_remaining_lines() {
             // a no-op: replay reports unedited and the scan must continue.
             if self.calls == 0 {
                 editor.undo();
+                editor.load_inputrc_str("set history-size 3").unwrap();
             }
             self.calls += 1;
             None
@@ -4828,6 +4829,7 @@ fn dynamic_history_noop_undo_in_first_line_keeps_remaining_lines() {
     }
 
     let mut history = History::new();
+    history.push("alphabet"); // trimmed before the scan reaches it
     history.push("alpha-one");
     history.push("alpha-two");
     history.push("alpha");
@@ -4847,7 +4849,7 @@ fn dynamic_history_noop_undo_in_first_line_keeps_remaining_lines() {
     );
     assert_eq!(
         hooks.calls, 3,
-        "every history line must be scanned after a no-op undo"
+        "only retained lines should be scanned after a no-op undo"
     );
 }
 

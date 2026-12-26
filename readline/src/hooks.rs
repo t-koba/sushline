@@ -2182,7 +2182,8 @@ pub trait Hooks {
     /// or dynamic-history completion extracts words from a history entry.
     ///
     /// The default derives words from `shell_word_spans` when the embedder
-    /// provides byte ranges.
+    /// provides byte ranges. Dynamic completion visits entries newest first;
+    /// reducing `history-size` skips discarded entries not yet visited.
     /// Called during command dispatch inside a read; explicit draft edits
     /// cancel the surrounding command; feedback and configuration do not.
     fn shell_words(&mut self, line: &[u8], editor: &mut HookEditor<'_>) -> Option<Vec<Vec<u8>>> {

@@ -2,8 +2,10 @@ use super::*;
 use crate::completion::display::common_prefix_bytes;
 use crate::completion::quoting::completion_quote_state;
 use crate::completion::{CompletionCandidate, CompletionContext, CompletionType};
-use crate::hooks::HookEditor;
-use history::expansion::{HistoryExpansionPolicy, command_words};
+use history::expansion::{
+    HistoryExpansionPolicy, HistoryWordIndex, command_words, history_arg_extract,
+};
+use std::collections::HashSet;
 
 #[derive(Clone, Copy)]
 pub(super) struct CompletionCommand {
@@ -243,33 +245,37 @@ where
         if prefix.is_empty() {
             return Ok(());
         }
-        let lines: Vec<Vec<u8>> = (0..self.history.len())
-            .rev()
-            .filter_map(|index| self.history.get(index))
-            .map(|entry| entry.line_bytes.clone())
-            .collect();
-        // Extract words per history line in its own hook batch so a queued edit is
-        // judged by its replay outcome: only a batch that actually edits the
-        // draft stops the scan. A queued no-op (such as an undo with an empty
-        // undo list) replays as unedited and keeps the remaining lines.
-        let mut words = Vec::new();
-        for line in &lines {
-            let (line_words, line_edited) =
-                self.completion_hook(state, hooks, |hooks, editor| {
-                    Self::shell_words_at(line, hooks, editor)
-                })?;
-            if line_edited {
+        let policy = HistoryExpansionPolicy::default();
+        let mut matches = Vec::new();
+        let mut seen = HashSet::new();
+        let mut consider = |word: &[u8]| {
+            if word.len() > prefix.len() && word.starts_with(&prefix) && !seen.contains(word) {
+                seen.insert(word.to_vec());
+                matches.push(CompletionCandidate::plain(word.to_vec()));
+            }
+        };
+        // Count from the newest entry: a hook can trim the oldest entries by
+        // reducing history-size. Skip discarded lines without revisiting others.
+        for distance in 1..=self.history.len() {
+            let Some(index) = self.history.len().checked_sub(distance) else {
+                break;
+            };
+            let Some(entry) = self.history.get(index) else {
+                continue;
+            };
+            let line = entry.line_bytes.clone();
+            let (words, edited) = self.completion_hook(state, hooks, |hooks, editor| {
+                hooks.shell_words(&line, editor)
+            })?;
+            if edited {
                 return Ok(());
             }
-            words.extend(line_words);
-        }
-        let mut matches: Vec<CompletionCandidate> = Vec::new();
-        for word in words
-            .into_iter()
-            .filter(|word| word.starts_with(&prefix) && word.as_slice() != prefix.as_slice())
-        {
-            if !matches.iter().any(|seen| seen.replacement == word) {
-                matches.push(CompletionCandidate::plain(word));
+            if let Some(words) = words {
+                for word in words {
+                    consider(&word);
+                }
+            } else {
+                command_words(&line, &policy).for_each(&mut consider);
             }
         }
         let point = state.buffer.byte_point();
@@ -316,21 +322,19 @@ where
     ) -> Result<(), ReadlineError> {
         let len = self.history.len();
         if len == 0 {
-            self.ding()?;
-            return Ok(());
+            return self.ding();
         };
         let repeated = cycle_history
             .then(|| state.completion.last_yank_arg.clone())
             .flatten();
-        let (history_index, n) = if let Some(mut previous) = repeated {
+        let (history_index, selector) = if let Some(mut previous) = repeated {
             if let Some((start, end)) = previous.range {
                 state.buffer.replace_range(start, end, "");
             }
             if previous.history_index == 0 && !matches!(arg, Some(n) if n < 0) {
                 previous.range = None;
                 state.completion.last_yank_arg = Some(previous);
-                self.ding()?;
-                return Ok(());
+                return self.ding();
             }
             match arg {
                 Some(arg) if arg < 0 => (
@@ -340,65 +344,51 @@ where
                 _ => (previous.history_index.saturating_sub(1), previous.arg),
             }
         } else {
-            // An explicitly negative word number rings like an out-of-range
-            // one (tested M-- M-1 and M-- M-2 on yank-nth-arg, yank-last-arg
-            // and vi-yank-arg); only the default (no argument) means the
-            // last word.
-            if matches!(arg, Some(n) if n < 0) {
-                self.ding()?;
-                return Ok(());
-            }
-            (len.saturating_sub(1), arg.unwrap_or(-1))
+            // Only the default selects the last word, not an explicit negative.
+            let selector = match arg {
+                None => HistoryWordIndex::Last,
+                Some(n) if n >= 0 => HistoryWordIndex::Index(n as usize),
+                Some(_) => return self.ding(),
+            };
+            (len - 1, selector)
         };
         let Some(entry) = self.history.get(history_index) else {
-            self.ding()?;
-            return Ok(());
+            return self.ding();
         };
         let entry_line = entry.line_bytes.clone();
         let (words, edited) = self.completion_hook(state, hooks, |hooks, editor| {
-            Self::shell_words_at(&entry_line, hooks, editor)
+            hooks.shell_words(&entry_line, editor)
         })?;
         if edited {
             return Ok(());
         }
-        if words.is_empty() {
-            self.ding()?;
-            return Ok(());
-        }
-        // GNU rings for a non-negative word number with no such word
-        // (tested M-5 against a 3-word entry) instead of clamping to the
-        // last word; a negative number still means the last word.
-        if n >= 0 && (n as usize) >= words.len() {
-            self.ding()?;
-            return Ok(());
-        }
-        let idx = if n < 0 {
-            words.len().saturating_sub(1)
-        } else {
-            n as usize
+        let word = match words {
+            Some(mut words) => match selector {
+                HistoryWordIndex::Last => words.pop(),
+                HistoryWordIndex::Index(index) => words.into_iter().nth(index),
+            },
+            None => history_arg_extract(
+                selector,
+                selector,
+                &entry_line,
+                &HistoryExpansionPolicy::default(),
+            ),
+        };
+        let Some(word) = word else {
+            return self.ding();
         };
         let start = state.buffer.point();
-        state.buffer.insert_bytes(&words[idx]);
+        state.buffer.insert_bytes(&word);
         let end = state.buffer.point();
         if cycle_history {
             state.completion.last_yank_arg = Some(LastYankArgState {
                 history_index,
-                arg: n,
+                arg: selector,
                 range: Some((start, end)),
             });
         } else {
             state.completion.last_yank_arg = None;
         }
         Ok(())
-    }
-
-    fn shell_words_at(
-        line: &[u8],
-        hooks: &mut impl Hooks,
-        editor: &mut HookEditor<'_>,
-    ) -> Vec<Vec<u8>> {
-        hooks
-            .shell_words(line, editor)
-            .unwrap_or_else(|| command_words(line, &HistoryExpansionPolicy::default()))
     }
 }

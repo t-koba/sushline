@@ -20,7 +20,7 @@ pub(crate) struct YankState {
 #[derive(Debug, Clone)]
 pub(crate) struct LastYankArgState {
     pub(crate) history_index: usize,
-    pub(crate) arg: i32,
+    pub(crate) arg: crate::HistoryWordIndex,
     pub(crate) range: Option<(usize, usize)>,
 }
 

@@ -1,8 +1,9 @@
 ## History
 
-- Extracting a history argument or expanding `!$` no longer copies every
-  word of the command. Substring searches (`!?text?`) and substitutions
-  are faster on long, repetitive commands.
+- `history::expansion::command_words` now iterates over borrowed words.
+  Use `history_tokenize` for an owned list. Extracting or yanking an argument
+  and expanding `!$` no longer copy every word of the command.
+  Substring searches (`!?text?`) and substitutions are faster on long, repetitive commands.
 - If a history file read fails partway through, `load_file` leaves your
   existing history unchanged, even without an entry limit.
 - Reverting an edit after a joined history range import no longer causes
@@ -13,6 +14,8 @@
 
 ## Editing and completion
 
+- Dynamic completion scans history one line at a time and skips entries
+  removed by a hook before it reaches them.
 - Keyboard macros retain separately typed letters, multibyte characters,
   quoted input, history searches and bracketed pastes. A standalone Esc still
   ends a search on replay without turning the next key into a Meta command.

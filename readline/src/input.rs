@@ -162,7 +162,12 @@ where
         // A paste is literal input, including any suffix already mapped for
         // key lookup in the same batch as the opening marker.
         if state.paste.bracketed_paste {
-            return self.handle_bracketed_paste_input(state, input.raw(), hooks);
+            let rest = self.consume_bracketed_paste(state, input.raw());
+            return if rest.is_empty() {
+                Ok(EditorOutcome::Continue)
+            } else {
+                self.handle_bytes(state, rest, hooks)
+            };
         }
         let translated = self.translate_meta_input(input);
         let input = translated.as_ref().map_or(input, PendingKey::key);
@@ -213,7 +218,7 @@ where
     ///
     /// GNU Readline reads the available input as one batch, processes it
     /// character by character, and redisplays once. The editor dispatches
-    /// the batch one byte at a time, like GNU's per-character reads, and
+    /// keys one byte at a time but consumes literal paste as a block. It
     /// reports the bytes that follow an accepted line, so the next read
     /// continues with them the way GNU continues with its input stream.
     ///
@@ -233,7 +238,8 @@ where
             if state.auto_accept_ready() {
                 return Ok((EditorOutcome::Accepted, rest, drawn));
             }
-            let (byte, tail) = rest.split_at(1);
+            let batch = rest;
+            let (byte, tail) = batch.split_at(1);
             rest = tail;
             if state.input.command_key.is_some() {
                 let outcome = self.handle_bytes(state, byte, hooks)?;
@@ -258,11 +264,22 @@ where
                 }
                 continue;
             }
+            if state.paste.bracketed_paste {
+                // Literal bytes cannot change the line or trigger acceptance
+                // until the terminator. Dispatch its suffix as ordinary keys.
+                state.input.applied_command = false;
+                state.input.changed_display = false;
+                rest = self.consume_bracketed_paste(state, batch);
+                if !state.paste.bracketed_paste {
+                    self.render(state)?;
+                    drawn = true;
+                }
+                continue;
+            }
             // Only an unquoted input byte is an interrupt. A terminal
             // signal takes its own path regardless of the active prompt.
             if byte[0] == 0x03
                 && !state.input.quoted_insert
-                && !state.paste.bracketed_paste
                 && !state.search.quoted_pending
                 && !state
                     .input
@@ -278,13 +295,11 @@ where
                 drawn = true;
                 continue;
             }
-            let paste_active = state.paste.bracketed_paste;
             // A key that is not text interrupts the pending text, so the
             // text is drawn before the key writes anything, like GNU
             // Readline, which draws the line before it rings the bell.
             if state.display.pending_text
                 && byte[0].is_ascii_control()
-                && !paste_active
                 && !state.input.quoted_insert
             {
                 self.render(state)?;
@@ -303,14 +318,11 @@ where
             // input batch ends and redraws after every other key, so a
             // pasted line is drawn once and a command is drawn at once. A
             // key that changes the display without running a command, like
-            // a search query, redraws as well. A finished paste is drawn
-            // when its terminator arrives.
+            // a search query, redraws as well.
             let applied_command = state.input.applied_command;
             let changed_display = state.input.changed_display;
             let ends_the_read = !matches!(outcome, EditorOutcome::Continue);
-            if ((applied_command || changed_display) && !ends_the_read)
-                || (paste_active && !state.paste.bracketed_paste)
-            {
+            if (applied_command || changed_display) && !ends_the_read {
                 self.render(state)?;
                 drawn = true;
             }
@@ -563,12 +575,11 @@ where
         Ok(EditorOutcome::Continue)
     }
 
-    fn handle_bracketed_paste_input(
+    fn consume_bracketed_paste<'a>(
         &mut self,
         state: &mut EditorState,
-        input: &[u8],
-        hooks: &mut impl Hooks,
-    ) -> Result<EditorOutcome, ReadlineError> {
+        input: &'a [u8],
+    ) -> &'a [u8] {
         let pending = &mut state.paste.bracketed_paste_pending;
         for (index, &byte) in input.iter().enumerate() {
             // Only a marker ending at this byte can be new, even when the
@@ -577,13 +588,10 @@ where
             if pending.ends_with(BRACKETED_PASTE_END_SEQUENCE) {
                 pending.truncate(pending.len() - BRACKETED_PASTE_END_SEQUENCE.len());
                 self.finish_bracketed_paste(state);
-                if index + 1 < input.len() {
-                    return self.handle_bytes(state, &input[index + 1..], hooks);
-                }
-                break;
+                return &input[index + 1..];
             }
         }
-        Ok(EditorOutcome::Continue)
+        &[]
     }
 
     pub(super) fn finish_bracketed_paste(&mut self, state: &mut EditorState) {

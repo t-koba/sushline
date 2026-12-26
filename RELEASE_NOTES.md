@@ -10,7 +10,8 @@
 ## Editing and replay
 
 - Bracketed paste inserts once, even with a numeric prefix or in overwrite
-  mode. The next typed character still overwrites as usual.
+  mode. Large pastes bypass per-key dispatch, and the next typed character
+  still overwrites as usual.
 - Vi `.` repeats pasted and quoted text literally, including newlines, even
   across consecutive repeats. Repeating `R` replaces the recorded number of
   characters rather than bytes. After the first Escape or an insert-mode

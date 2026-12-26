@@ -3,6 +3,7 @@ use crate::hooks::Hooks;
 use crate::width::{measured_rows_for_output, visible_width};
 use history::HistoryBackend;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 // Pure completion layout helpers.
 
@@ -353,22 +354,30 @@ use crate::variables::BoolVariable;
 
 const MORE_PROMPT: &str = "--More--";
 
-fn confirmation_prompt(item_count: usize) -> String {
-    format!("Display all {item_count} possibilities? (y or n)")
+#[derive(Debug, Clone)]
+pub(crate) enum PendingListing {
+    Items(Vec<String>),
+    // Filename decorations are refreshed after confirmation. A menu cycle
+    // may still need the same candidates for the next selection.
+    Filenames {
+        response: Arc<CompletionResponse>,
+        word: Vec<u8>,
+    },
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct PendingFilenameDisplay {
-    response: CompletionResponse,
-    word: Vec<u8>,
+impl PendingListing {
+    fn prompt(&self) -> String {
+        let count = match self {
+            Self::Items(items) => items.len(),
+            Self::Filenames { response, .. } => response.candidates.len(),
+        };
+        format!("Display all {count} possibilities? (y or n)")
+    }
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum CompletionDisplay {
-    Confirm {
-        filenames: Option<Box<PendingFilenameDisplay>>,
-        items: Vec<String>,
-    },
+    Confirm(PendingListing),
     More {
         page: Vec<String>,
         remaining: std::vec::IntoIter<String>,
@@ -386,8 +395,8 @@ where
         }
         let columns = self.tracked_terminal_columns(state);
         match &state.completion.display {
-            Some(CompletionDisplay::Confirm { items, .. }) => {
-                let prompt = confirmation_prompt(items.len());
+            Some(CompletionDisplay::Confirm(listing)) => {
+                let prompt = listing.prompt();
                 let (_, pending_wrap) = measured_rows_for_output(&prompt, columns);
                 cursor_row.saturating_sub(u16::from(pending_wrap))
             }
@@ -403,7 +412,7 @@ where
     pub(super) fn display_completions_for_word(
         &mut self,
         state: &mut EditorState,
-        response: &CompletionResponse,
+        response: Arc<CompletionResponse>,
         word: &[u8],
         hooks: &mut impl Hooks,
     ) -> Result<bool, ReadlineError> {
@@ -415,17 +424,17 @@ where
     pub(crate) fn display_completions_for_word_without_query(
         &mut self,
         state: &mut EditorState,
-        response: &CompletionResponse,
+        response: CompletionResponse,
         word: &[u8],
         hooks: &mut impl Hooks,
     ) -> Result<bool, ReadlineError> {
-        self.display_completions_for_word_impl(state, response, word, hooks, false)
+        self.display_completions_for_word_impl(state, response.into(), word, hooks, false)
     }
 
     fn display_completions_for_word_impl(
         &mut self,
         state: &mut EditorState,
-        response: &CompletionResponse,
+        response: Arc<CompletionResponse>,
         word: &[u8],
         hooks: &mut impl Hooks,
         confirm_many: bool,
@@ -434,7 +443,7 @@ where
             self.ding()?;
             return Ok(false);
         }
-        let (items, items_edited) = self.completion_display_items(state, response, word, hooks)?;
+        let (items, items_edited) = self.completion_display_items(state, &response, word, hooks)?;
         if items_edited {
             return Ok(true);
         }
@@ -473,13 +482,15 @@ where
                 return Ok(edited);
             }
             self.move_below_rendered_line(state)?;
-            let filenames = response.options.filenames.then(|| {
-                Box::new(PendingFilenameDisplay {
-                    response: response.clone(),
+            let listing = if response.options.filenames {
+                PendingListing::Filenames {
+                    response,
                     word: word.to_vec(),
-                })
-            });
-            state.completion.display = Some(CompletionDisplay::Confirm { filenames, items });
+                }
+            } else {
+                PendingListing::Items(items)
+            };
+            state.completion.display = Some(CompletionDisplay::Confirm(listing));
             self.show_completion_display(state)?;
         } else {
             self.show_completion_items(state, display_items, terminal_width, true)?;
@@ -504,7 +515,7 @@ where
             0x07 => {
                 self.ding()?;
                 return match display {
-                    CompletionDisplay::Confirm { .. } => {
+                    CompletionDisplay::Confirm(_) => {
                         self.write_tracked_newline(state).map_err(Into::into)
                     }
                     CompletionDisplay::More { .. } => {
@@ -515,25 +526,20 @@ where
             _ => {}
         }
         match display {
-            CompletionDisplay::Confirm {
-                filenames,
-                mut items,
-            } => match byte {
+            CompletionDisplay::Confirm(listing) => match byte {
                 b'n' | b'N' => self.write_tracked_newline(state).map_err(Into::into),
                 b'y' | b'Y' | b' ' => {
-                    // Geometry and filename decorations can change while waiting.
-                    if let Some(filenames) = filenames {
-                        let (fresh, fresh_edited) = self.completion_display_items(
-                            state,
-                            &filenames.response,
-                            &filenames.word,
-                            hooks,
-                        )?;
-                        if fresh_edited {
-                            return Ok(());
+                    let items = match listing {
+                        PendingListing::Items(items) => items,
+                        PendingListing::Filenames { response, word } => {
+                            let (items, edited) =
+                                self.completion_display_items(state, &response, &word, hooks)?;
+                            if edited {
+                                return Ok(());
+                            }
+                            items
                         }
-                        items = fresh;
-                    }
+                    };
                     self.write_tracked_newline(state)?;
                     self.show_completion_items(
                         state,
@@ -544,8 +550,7 @@ where
                 }
                 _ => {
                     self.ding_for_completion_confirmation()?;
-                    state.completion.display =
-                        Some(CompletionDisplay::Confirm { filenames, items });
+                    state.completion.display = Some(CompletionDisplay::Confirm(listing));
                     Ok(())
                 }
             },
@@ -575,7 +580,7 @@ where
         state: &mut EditorState,
     ) -> std::io::Result<()> {
         match state.completion.display.take() {
-            Some(CompletionDisplay::Confirm { .. }) => self.write_tracked_newline(state),
+            Some(CompletionDisplay::Confirm(_)) => self.write_tracked_newline(state),
             Some(CompletionDisplay::More { .. }) => self.dismiss_completion_prompt(state),
             None => Ok(()),
         }
@@ -680,9 +685,7 @@ where
             return Ok(());
         };
         let result = match &display {
-            CompletionDisplay::Confirm { items, .. } => {
-                self.write_tracked(state, &confirmation_prompt(items.len()))
-            }
+            CompletionDisplay::Confirm(listing) => self.write_tracked(state, &listing.prompt()),
             // Track the prompt's origin so the pager can replace it in place.
             CompletionDisplay::More { page, .. } => self
                 .write_completion_rows(state, page)
@@ -764,13 +767,12 @@ where
                         )
                     })
                 } else {
-                    let options_clone = options.clone();
                     let (marked, edited) =
                         self.completion_hook(state, hooks, |hooks, editor| {
                             filename_listing_marks_directory(
                                 word,
                                 candidate.replacement_bytes(),
-                                &options_clone,
+                                options,
                                 metadata,
                                 hooks,
                                 mark_directories_override,

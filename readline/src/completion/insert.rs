@@ -223,7 +223,7 @@ where
         if response.options.action == Some(CompletionAction::DisplayOnly) {
             return self.display_completions_for_word(
                 state,
-                &response,
+                response.into(),
                 edit.matching_word(),
                 hooks,
             );
@@ -476,14 +476,13 @@ where
             if should_display
                 && self.display_completions_for_word(
                     state,
-                    &response,
+                    response.into(),
                     edit.matching_word(),
                     hooks,
                 )?
             {
                 return Ok(true);
             }
-            state.completion.last_completion = Some(response);
         }
         Ok(false)
     }

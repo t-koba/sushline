@@ -14,6 +14,7 @@ use crate::state::{EditorState, MenuCompletionState, repeat_count};
 use crate::terminal::TerminalIo;
 use crate::variables::BoolVariable;
 use history::HistoryBackend;
+use std::sync::Arc;
 
 struct MenuCompleteContext {
     edit: CompletionEdit,
@@ -49,10 +50,7 @@ where
             return Ok(());
         }
         if response.options.action == Some(CompletionAction::DisplayOnly) {
-            if self.display_completions_for_word(state, &response, &edit.word_bytes, hooks)? {
-                return Ok(());
-            }
-            state.completion.last_completion = Some(response);
+            self.display_completions_for_word(state, response.into(), &edit.word_bytes, hooks)?;
             return Ok(());
         }
         if response.candidates.len() == 1 {
@@ -72,7 +70,7 @@ where
         };
         self.menu_complete_with_context(
             state,
-            response,
+            response.into(),
             backward,
             old_menu_complete,
             hooks,
@@ -109,7 +107,7 @@ where
     fn menu_complete_with_context(
         &mut self,
         state: &mut EditorState,
-        response: CompletionResponse,
+        response: Arc<CompletionResponse>,
         backward: bool,
         old_menu_complete: bool,
         hooks: &mut impl Hooks,
@@ -252,9 +250,8 @@ where
             original: context.original,
             quote_hook_ansi_c_closer_available: context.quote_hook_ansi_c_closer_available,
             edit: context.edit,
-            response: response.clone(),
+            response,
         });
-        state.completion.last_completion = Some(response);
         // Active cycles already ring when menu_complete_display wraps to the prefix.
         if ring_on_prefix && context.previous_match_index.is_none() {
             self.ding()?;
@@ -340,7 +337,7 @@ where
     fn menu_complete_display(
         &mut self,
         state: &mut EditorState,
-        response: &CompletionResponse,
+        response: &Arc<CompletionResponse>,
         edit: &CompletionEdit,
         previous_match_index: Option<usize>,
         next_index: usize,
@@ -348,7 +345,12 @@ where
     ) -> Result<bool, ReadlineError> {
         if previous_match_index.is_none() {
             if self.flag(BoolVariable::ShowAllIfAmbiguous)
-                && self.display_completions_for_word(state, response, &edit.word_bytes, hooks)?
+                && self.display_completions_for_word(
+                    state,
+                    Arc::clone(response),
+                    &edit.word_bytes,
+                    hooks,
+                )?
             {
                 return Ok(true);
             }

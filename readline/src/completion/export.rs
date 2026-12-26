@@ -134,7 +134,6 @@ where
         }
         // The final record already ends with a newline; redraw from there.
         Self::reset_display_frame(state);
-        state.completion.last_completion = Some(response);
         Ok(())
     }
 }

@@ -7,7 +7,6 @@ use super::LastYankArgState;
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CompletionState {
     pub(crate) display: Option<CompletionDisplay>,
-    pub(crate) last_completion: Option<CompletionResponse>,
     // Only unchanged complete commands can turn the next complete into a retry.
     pub(crate) last_attempt: Option<CompletionAttemptState>,
     pub(crate) menu_completion: Option<MenuCompletionState>,
@@ -28,5 +27,5 @@ pub(crate) struct MenuCompletionState {
     pub(crate) original: Vec<u8>,
     // Retain the original closer when cycling a custom ANSI-C spelling.
     pub(crate) quote_hook_ansi_c_closer_available: bool,
-    pub(crate) response: CompletionResponse,
+    pub(crate) response: std::sync::Arc<CompletionResponse>,
 }

@@ -487,7 +487,6 @@ impl EditorState {
         self.search.history_navigation_needle = None;
         self.kill.last_yank = None;
         self.completion.last_yank_arg = None;
-        self.completion.last_completion = None;
         self.completion.last_attempt = None;
         self.completion.menu_completion = None;
     }

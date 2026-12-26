@@ -189,11 +189,7 @@ where
             common_prefix: response.common_prefix.clone(),
             options: response.options.clone(),
         };
-        let stored = is_list_type(completion_type).then(|| single.clone());
         self.insert_completion_response(state, single, edit, insertion_type, hooks)?;
-        if stored.is_some() {
-            state.completion.last_completion = stored;
-        }
         Ok(true)
     }
 
@@ -269,10 +265,7 @@ where
                 } else {
                     &edit.word_bytes
                 };
-                if self.display_completions_for_word(state, &response, word, hooks)? {
-                    return Ok(());
-                }
-                state.completion.last_completion = Some(response);
+                self.display_completions_for_word(state, response.into(), word, hooks)?;
             }
             CompletionType::MenuComplete | CompletionType::MenuCompleteBackward => {
                 self.menu_complete(
@@ -326,7 +319,6 @@ where
                     state.buffer.insert_bytes(replacement_bytes);
                     state.buffer.insert_char(' ');
                 }
-                state.completion.last_completion = Some(response);
             }
             CompletionType::GlobExpandWord => {
                 if !response.candidates.is_empty() {
@@ -346,7 +338,6 @@ where
                 } else {
                     self.ding()?;
                 }
-                state.completion.last_completion = Some(response);
             }
             _ => {
                 if self.insert_completion_response(
@@ -399,26 +390,21 @@ where
         else {
             return Ok(());
         };
-        let edited = if command_key.is_none() {
-            self.display_completions_for_word(state, &response, &edit.word_bytes, hooks)?
-        } else if self.try_picker(
+        if command_key.is_none() {
+            self.display_completions_for_word(state, response.into(), &edit.word_bytes, hooks)?;
+        } else if !self.try_picker(
             state,
             &response,
             &edit,
             CompletionType::PossibleCompletions,
             hooks,
         )? {
-            return Ok(());
-        } else {
             self.display_completions_for_word_without_query(
                 state,
-                &response,
+                response,
                 &edit.word_bytes,
                 hooks,
-            )?
-        };
-        if !edited {
-            state.completion.last_completion = Some(response);
+            )?;
         }
         Ok(())
     }

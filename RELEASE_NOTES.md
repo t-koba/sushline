@@ -16,6 +16,7 @@
 
 - Counted inserts, character deletions, word kills and Unix rubouts shift
   the rest of the draft just once, even with a large numeric argument.
+  Ctrl-T now finds the characters to transpose without scanning the whole line.
   Shell word commands no longer copy the draft for each step or keep
   calling `shell_word_spans` when a motion or kill cannot advance.
 - Undo restores the cursor at the original edit even when identical text

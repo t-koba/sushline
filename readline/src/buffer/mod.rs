@@ -8,7 +8,7 @@ pub(crate) use render::{
     RAW_BYTE_MARKER, append_bytes_lossless, bytes_decoded_lossless, bytes_lossless,
     display_search_query_bytes, escape_raw_marker, rendered_string_to_bytes,
 };
-use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete, UnicodeSegmentation};
+use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete};
 use word::*;
 pub(crate) use word::{CompletionWordStartScan, WordBeforePointScan};
 
@@ -671,30 +671,26 @@ impl LineBuffer {
 
     /// Apply counted character transposition at point.
     pub(crate) fn transpose_chars_by_count(&mut self, count: i32) -> bool {
-        let bounds: Vec<_> = self.grapheme_boundaries().collect();
-        if count == 0 || bounds.len() < 3 {
+        let at_end = self.point == self.bytes.len();
+        if count == 0 || (count < 0 && !at_end) {
             return false;
         }
-        let grapheme_count = bounds.len() - 1;
-        let at_end = self.point == self.bytes.len();
-        let (left_index, right_index) = if at_end {
-            (grapheme_count - 2, grapheme_count - 1)
-        } else if count > 0 {
-            let point_index = bounds
-                .partition_point(|boundary| *boundary <= self.point)
-                .saturating_sub(1);
-            let Some(left_index) = point_index.checked_sub(1) else {
-                return false;
-            };
-            let distance = count as usize - 1;
-            let right_index = point_index.saturating_add(distance).min(grapheme_count - 1);
-            (left_index, right_index)
-        } else {
+        // Point may be inside a scalar or a cluster. Find the end of the
+        // containing grapheme first, then step back over it and its neighbor.
+        // At EOL the last two graphemes swap regardless of nonzero count.
+        let mut right_end = self.next_grapheme_boundary(self.point);
+        let Some(left_end) = self.prev_grapheme_boundary_checked(right_end) else {
             return false;
         };
-        let left_start = bounds[left_index];
-        let left_end = bounds[left_index + 1];
-        let right_end = bounds[right_index + 1];
+        let Some(left_start) = self.prev_grapheme_boundary_checked(left_end) else {
+            return false;
+        };
+        for _ in 1..count {
+            let Some(next) = self.next_boundary(right_end) else {
+                break;
+            };
+            right_end = next;
+        }
         self.rotate_to_end(left_start, left_end, right_end);
         true
     }
@@ -771,22 +767,6 @@ impl LineBuffer {
 
     pub(crate) fn prev_char_boundary_checked(&self, idx: usize) -> Option<usize> {
         self.prev_char(idx).map(|(idx, _)| idx)
-    }
-
-    /// Extended graphemes as in rendering. UAX #29 isolates controls except
-    /// CRLF, so split after CR first. Every malformed byte stands alone.
-    fn grapheme_boundaries(&self) -> impl Iterator<Item = usize> + '_ {
-        let lengths = self.bytes.utf8_chunks().flat_map(|chunk| {
-            chunk
-                .valid()
-                .split_inclusive('\r')
-                .flat_map(|run| run.graphemes(true).map(str::len))
-                .chain(std::iter::repeat_n(1, chunk.invalid().len()))
-        });
-        std::iter::once(0).chain(lengths.scan(0, |end, len| {
-            *end += len;
-            Some(*end)
-        }))
     }
 
     /// Bound for scanning a valid UTF-8 run around the current point.

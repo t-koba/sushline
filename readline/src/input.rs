@@ -1098,8 +1098,12 @@ where
                 if state.vi.zero_width_redo_replays > 1 {
                     state.record_noop_undo();
                 }
-            } else {
-                outcome = self.replay_vi_keys(state, &original_change.exit, hooks)?;
+            } else if !original_change.exit.is_empty() {
+                // The exit is one complete binding. Waiting for a longer ESC
+                // sequence would finish this synthetic insertion on the next
+                // real key, overwriting the restored redo with empty text.
+                outcome =
+                    self.handle_unbound(state, KeyBytes::new(&original_change.exit), hooks)?;
             }
         }
         state.restore_vi_redo(original_change);

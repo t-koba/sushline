@@ -1143,6 +1143,23 @@ fn quote_completion_controls_hook_quoting_and_builtin_fallback() {
 }
 
 #[test]
+fn repeated_argument_yank_follows_retained_entries_after_hook_trim() {
+    struct Trim;
+    impl Hooks for Trim {
+        fn shell_words(&mut self, _: &[u8], editor: &mut HookEditor<'_>) -> Option<Vec<Vec<u8>>> {
+            editor.load_inputrc_str("set history-size 2").unwrap();
+            None
+        }
+    }
+    let line = line_with_history(
+        vec![TerminalEvent::Bytes(b"\x19\x19\r".to_vec())],
+        &["discard", "echo older", "echo latest"],
+        &mut Trim,
+    );
+    assert_eq!(line, ReadlineResult::Line(b"older".to_vec()));
+}
+
+#[test]
 fn shell_words_only_affects_history_words_not_shell_word_motion() {
     struct WordsOnlyHook {
         words_called: Cell<bool>,

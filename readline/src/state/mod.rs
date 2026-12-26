@@ -274,11 +274,6 @@ impl EditorState {
         });
         self.search.last_non_incremental_search_match_index =
             shifted_history_index(self.search.last_non_incremental_search_match_index, removed);
-        self.completion.last_yank_arg =
-            self.completion.last_yank_arg.take().and_then(|mut yank| {
-                yank.history_index = shifted_history_index(Some(yank.history_index), removed)?;
-                Some(yank)
-            });
         if let Some(search) = &mut self.search.reverse_search {
             if let Some(SearchLocation::History(index)) = search.selection.location {
                 search.selection.location =
@@ -567,11 +562,6 @@ mod tests {
             })
             .collect();
         state.search.last_non_incremental_search_match_index = Some(1);
-        state.completion.last_yank_arg = Some(LastYankArgState {
-            history_index: 2,
-            arg: crate::HistoryWordIndex::Last,
-            range: None,
-        });
         state.search.reverse_search = Some(ReverseSearchState {
             origin: SearchOrigin {
                 history_pos: 3,
@@ -608,15 +598,6 @@ mod tests {
         assert_eq!(
             state.search.last_non_incremental_search_match_index,
             Some(0)
-        );
-        assert_eq!(
-            state
-                .completion
-                .last_yank_arg
-                .as_ref()
-                .unwrap()
-                .history_index,
-            1
         );
         let reverse = state.search.reverse_search.as_ref().unwrap();
         assert_eq!(reverse.origin.history_pos, 2);

@@ -3757,6 +3757,20 @@ fn bash_and_sushline_insert_last_argument_matches_like_bash() {
             0,
         ),
         (
+            "missing_argument_advances_without_deleting_suffix",
+            &["echo old", "ls", "echo new"][..],
+            b"suffix\x01\x1b1\x0f\x0f\x0f\r".as_slice(),
+            "oldsuffix",
+            1,
+        ),
+        (
+            "negative_repeat_reverses_subsequent_yanks",
+            &["echo first", "echo second", "echo third"][..],
+            b"\x0f\x0f\x0f\x1b-\x0f\x0f\r".as_slice(),
+            "third",
+            0,
+        ),
+        (
             "repeat_after_numbered_first_yank",
             &["cmd one two", "cmd alpha beta"][..],
             b"\x1b1\x0f\x1b2\x0f\r".as_slice(),

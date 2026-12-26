@@ -19,7 +19,9 @@ pub(crate) struct YankState {
 
 #[derive(Debug, Clone)]
 pub(crate) struct LastYankArgState {
-    pub(crate) history_index: usize,
+    // One-based from the newest entry, stable when history-size trims the front.
+    pub(crate) distance: usize,
+    pub(crate) toward_newer: bool,
     pub(crate) arg: crate::HistoryWordIndex,
     pub(crate) range: Option<(usize, usize)>,
 }

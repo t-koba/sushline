@@ -320,29 +320,20 @@ where
         hooks: &mut impl Hooks,
         cycle_history: bool,
     ) -> Result<(), ReadlineError> {
-        let len = self.history.len();
-        if len == 0 {
-            return self.ding();
-        };
-        let repeated = cycle_history
-            .then(|| state.completion.last_yank_arg.clone())
-            .flatten();
-        let (history_index, selector) = if let Some(mut previous) = repeated {
-            if let Some((start, end)) = previous.range {
+        let previous = state.completion.last_yank_arg.take();
+        let yank = if let Some(mut previous) = previous.filter(|_| cycle_history) {
+            if let Some((start, end)) = previous.range.take() {
                 state.buffer.replace_range(start, end, "");
             }
-            if previous.history_index == 0 && !matches!(arg, Some(n) if n < 0) {
-                previous.range = None;
-                state.completion.last_yank_arg = Some(previous);
-                return self.ding();
+            if matches!(arg, Some(n) if n < 0) {
+                previous.toward_newer = !previous.toward_newer;
             }
-            match arg {
-                Some(arg) if arg < 0 => (
-                    (previous.history_index + 1).min(len.saturating_sub(1)),
-                    previous.arg,
-                ),
-                _ => (previous.history_index.saturating_sub(1), previous.arg),
-            }
+            previous.distance = if previous.toward_newer {
+                (previous.distance - 1).max(1)
+            } else {
+                previous.distance.saturating_add(1)
+            };
+            previous
         } else {
             // Only the default selects the last word, not an explicit negative.
             let selector = match arg {
@@ -350,9 +341,19 @@ where
                 Some(n) if n >= 0 => HistoryWordIndex::Index(n as usize),
                 Some(_) => return self.ding(),
             };
-            (len - 1, selector)
+            LastYankArgState {
+                distance: 1,
+                toward_newer: false,
+                arg: selector,
+                range: None,
+            }
         };
-        let Some(entry) = self.history.get(history_index) else {
+        let selector = yank.arg;
+        let index = self.history.len().checked_sub(yank.distance);
+        // Even a missing argument advances the cycle. Only an insertion
+        // supplies a range for the next command to remove.
+        state.completion.last_yank_arg = cycle_history.then_some(yank);
+        let Some(entry) = index.and_then(|index| self.history.get(index)) else {
             return self.ding();
         };
         let entry_line = entry.line_bytes.clone();
@@ -379,15 +380,8 @@ where
         };
         let start = state.buffer.point();
         state.buffer.insert_bytes(&word);
-        let end = state.buffer.point();
-        if cycle_history {
-            state.completion.last_yank_arg = Some(LastYankArgState {
-                history_index,
-                arg: selector,
-                range: Some((start, end)),
-            });
-        } else {
-            state.completion.last_yank_arg = None;
+        if let Some(yank) = &mut state.completion.last_yank_arg {
+            yank.range = Some((start, state.buffer.point()));
         }
         Ok(())
     }

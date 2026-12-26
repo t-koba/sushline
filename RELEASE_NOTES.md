@@ -14,6 +14,9 @@
 
 ## Editing and completion
 
+- Repeating Meta-. past a missing numbered argument preserves the rest of
+  the line and continues to the next history entry. A negative repeat
+  reverses direction until you reverse it again.
 - Dynamic completion scans history one line at a time and skips entries
   removed by a hook before it reaches them.
 - Keyboard macros retain separately typed letters, multibyte characters,

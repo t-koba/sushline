@@ -1,6 +1,7 @@
 use super::*;
 use crate::completion::CompletionType;
 use crate::hooks::{LineExpansionContext, SpellCorrectionContext};
+use crate::path_bytes::os_bytes_owned;
 
 impl<T, H: HistoryBackend> Editor<T, H>
 where
@@ -573,13 +574,13 @@ fn expand_tilde_word_with_home(
     };
     let mut expanded = match head {
         b"" => crate::home::resolve(home, None, lookup_home)
-            .and_then(|home| os_string_to_bytes(home.as_os_str()))?,
+            .and_then(|home| os_bytes_owned(home.as_os_str()))?,
         b"+" => pwd_bytes()?,
         b"-" => oldpwd_bytes()?,
         user => {
             let user = std::str::from_utf8(user).ok()?;
             crate::home::resolve(home, Some(user.as_bytes()), lookup_home)
-                .and_then(|home| os_string_to_bytes(home.as_os_str()))?
+                .and_then(|home| os_bytes_owned(home.as_os_str()))?
         }
     };
     if let Some(suffix) = suffix {
@@ -603,24 +604,13 @@ fn pwd_bytes_with_fallback(
     current_directory: impl FnOnce() -> Option<std::ffi::OsString>,
 ) -> Option<Vec<u8>> {
     match pwd {
-        Some(pwd) => os_string_to_bytes(pwd),
-        None => current_directory().and_then(|path| os_string_to_bytes(path.as_os_str())),
+        Some(pwd) => os_bytes_owned(pwd),
+        None => current_directory().and_then(|path| os_bytes_owned(path.as_os_str())),
     }
 }
 
 fn oldpwd_bytes() -> Option<Vec<u8>> {
-    std::env::var_os("OLDPWD").and_then(|oldpwd| os_string_to_bytes(oldpwd.as_os_str()))
-}
-
-#[cfg(unix)]
-fn os_string_to_bytes(value: &std::ffi::OsStr) -> Option<Vec<u8>> {
-    use std::os::unix::ffi::OsStrExt;
-    Some(value.as_bytes().to_vec())
-}
-
-#[cfg(not(unix))]
-fn os_string_to_bytes(value: &std::ffi::OsStr) -> Option<Vec<u8>> {
-    value.to_str().map(|value| value.as_bytes().to_vec())
+    std::env::var_os("OLDPWD").and_then(|oldpwd| os_bytes_owned(oldpwd.as_os_str()))
 }
 
 #[cfg(test)]

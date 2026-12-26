@@ -1,9 +1,10 @@
 use crate::completion::filename::{
     filename_matches_response, filenames_response, is_executable_file, join_display_dir,
-    os_str_to_completion_bytes, split_word_path_bytes,
+    split_word_path_bytes,
 };
 use crate::completion::{CompletionCandidate, CompletionOptions, CompletionResponse};
 use crate::hooks::{HookEditor, Hooks};
+use crate::path_bytes::{os_bytes, path_from_bytes};
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
@@ -16,17 +17,13 @@ pub(super) fn complete_commands_bytes(word: &[u8]) -> CompletionResponse {
                 continue;
             };
             for entry in entries.flatten() {
-                let path = entry.path();
-                if !is_executable_file(&path) {
-                    continue;
-                }
-                let Some(name_bytes) = os_str_to_completion_bytes(&entry.file_name()) else {
+                let os_name = entry.file_name();
+                let Some(name) = os_bytes(&os_name) else {
                     continue;
                 };
-                if !name_bytes.starts_with(word) {
-                    continue;
+                if name.starts_with(word) && is_executable_file(&entry.path()) {
+                    candidates.push(CompletionCandidate::plain(name.to_vec()));
                 }
-                candidates.push(CompletionCandidate::plain(name_bytes));
             }
         }
     }
@@ -279,9 +276,7 @@ pub(crate) fn glob_expand_matches(
 /// non-pattern words so the caller falls through to interactive filename
 /// lookup without quote context.
 pub(crate) fn glob_enumerate(word: &[u8], utf8_locale: bool) -> Option<CompletionResponse> {
-    use crate::completion::filename::{
-        glob_match_filename_bytes, os_str_to_completion_bytes, path_from_bytes,
-    };
+    use crate::completion::filename::glob_match_filename_bytes;
     if !word.iter().any(|byte| matches!(byte, b'*' | b'?' | b'[')) {
         // Let the editor run interactive filename lookup without quote context.
         return None;
@@ -294,16 +289,16 @@ pub(crate) fn glob_enumerate(word: &[u8], utf8_locale: bool) -> Option<Completio
     if let Ok(entries) = fs::read_dir(&dir) {
         for entry in entries.flatten() {
             let os_name = entry.file_name();
-            let Some(name_bytes) = os_str_to_completion_bytes(&os_name) else {
+            let Some(name_bytes) = os_bytes(&os_name) else {
                 continue;
             };
             if pattern.first() != Some(&b'.') && name_bytes.first() == Some(&b'.') {
                 continue;
             }
-            if !glob_match_filename_bytes(pattern, &name_bytes, utf8_locale) {
+            if !glob_match_filename_bytes(pattern, name_bytes, utf8_locale) {
                 continue;
             }
-            let replacement = join_display_dir(display_dir, &name_bytes);
+            let replacement = join_display_dir(display_dir, name_bytes);
             candidates.push(CompletionCandidate::plain(replacement));
         }
     }

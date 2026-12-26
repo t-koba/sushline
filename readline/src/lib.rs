@@ -14,6 +14,7 @@ mod input;
 mod inputrc;
 mod keymap;
 mod locale;
+mod path_bytes;
 mod prompt;
 mod redisplay;
 mod state;

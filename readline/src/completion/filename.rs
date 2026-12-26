@@ -5,6 +5,8 @@ use crate::completion::{
 use crate::editor::{Editor, ReadlineError};
 use crate::hooks::{HookEditor, Hooks};
 use crate::locale::LocaleLowercase;
+use crate::path_bytes::path_from_bytes;
+use crate::path_bytes::{os_bytes, os_bytes_owned};
 use crate::state::EditorState;
 use crate::terminal::TerminalIo;
 use crate::variables::Variables;
@@ -407,9 +409,9 @@ where
                 .chain([".", ".."].map(std::ffi::OsString::from))
             {
                 let (row, entry_edited) = self.completion_hook(state, hooks, |hooks, editor| {
-                    let original = os_str_to_completion_bytes(&os_name)?;
-                    let rewritten = hooks.rewrite_filename_entry(&original, editor);
-                    let name = rewritten.as_deref().unwrap_or(&original);
+                    let original = os_bytes(&os_name)?;
+                    let rewritten = hooks.rewrite_filename_entry(original, editor);
+                    let name = rewritten.as_deref().unwrap_or(original);
                     if (name.first() == Some(&b'.')
                         && !opts.match_hidden_files
                         && prefix.first() != Some(&b'.'))
@@ -429,7 +431,7 @@ where
                         return None;
                     }
                     let replacement = join_display_dir(output_dir, name);
-                    let alias = name != original.as_slice();
+                    let alias = name != original;
                     let metadata = FilenameMetadata::Filesystem { path, kind, alias };
                     let classified_kind = if opts.mark_directories || alias {
                         filename_kind(
@@ -451,7 +453,7 @@ where
                         }
                         label
                     });
-                    let candidate = if preserve_metadata || name != original {
+                    let candidate = if preserve_metadata || alias {
                         CompletionCandidate::rendered_filename_candidate(
                             replacement,
                             display,
@@ -592,17 +594,6 @@ fn metadata_is_executable(metadata: &fs::Metadata) -> bool {
     }
 }
 
-#[cfg(unix)]
-pub(crate) fn os_str_to_completion_bytes(value: &std::ffi::OsStr) -> Option<Vec<u8>> {
-    use std::os::unix::ffi::OsStrExt;
-    Some(value.as_bytes().to_vec())
-}
-
-#[cfg(not(unix))]
-pub(crate) fn os_str_to_completion_bytes(value: &std::ffi::OsStr) -> Option<Vec<u8>> {
-    value.to_str().map(|value| value.as_bytes().to_vec())
-}
-
 fn filename_stat_kind(
     word: &[u8],
     replacement: &[u8],
@@ -626,7 +617,7 @@ fn filename_stat_kind(
     let path = completion_replacement_path(word, replacement);
     if let Some(bytes) = path
         .as_deref()
-        .and_then(|path| os_str_to_completion_bytes(path.as_os_str()))
+        .and_then(|path| os_bytes_owned(path.as_os_str()))
         && let Some(alternate) = hooks.rewrite_filename_stat_path(&bytes, editor)
     {
         return Some(CompletionFileKind::read(&path_from_bytes(&alternate)?));
@@ -754,18 +745,6 @@ fn completion_replacement_path(word: &[u8], replacement: &[u8]) -> Option<PathBu
     Some(path)
 }
 
-#[cfg(unix)]
-pub(crate) fn path_from_bytes(bytes: &[u8]) -> Option<PathBuf> {
-    use std::ffi::OsString;
-    use std::os::unix::ffi::OsStringExt;
-    Some(PathBuf::from(OsString::from_vec(bytes.to_vec())))
-}
-
-#[cfg(not(unix))]
-pub(crate) fn path_from_bytes(bytes: &[u8]) -> Option<PathBuf> {
-    std::str::from_utf8(bytes).ok().map(PathBuf::from)
-}
-
 pub(crate) fn is_named_user_tilde_path(word: &[u8]) -> bool {
     word.strip_prefix(b"~")
         .and_then(|rest| rest.iter().position(|byte| *byte == b'/'))
@@ -786,7 +765,7 @@ fn current_directory_bytes_for_pwd(
     pwd: Option<&std::ffi::OsStr>,
     current_directory: &Path,
 ) -> Option<Vec<u8>> {
-    let current_bytes = os_str_to_completion_bytes(current_directory.as_os_str())?;
+    let current_bytes = os_bytes_owned(current_directory.as_os_str())?;
     if let Some(pwd) = pwd {
         let pwd_path = Path::new(pwd);
         if pwd_path.is_absolute()
@@ -794,7 +773,7 @@ fn current_directory_bytes_for_pwd(
             && current_directory
                 .canonicalize()
                 .is_ok_and(|canonical_current| canonical_current == canonical_pwd)
-            && let Some(pwd_bytes) = os_str_to_completion_bytes(pwd)
+            && let Some(pwd_bytes) = os_bytes_owned(pwd)
         {
             return Some(pwd_bytes);
         }
@@ -824,12 +803,13 @@ fn expand_tilde_word_bytes_with_home(
     // `~-` uses OLDPWD without validating it against the current directory.
     let mut expanded = match head {
         b"" => crate::home::resolve(home, None, lookup_home)
-            .and_then(|home| os_str_to_completion_bytes(home.as_os_str()))?,
+            .and_then(|home| os_bytes_owned(home.as_os_str()))?,
         b"+" if suffix.is_some() => current_shell_directory_bytes()?,
-        b"-" if suffix.is_some() => std::env::var_os("OLDPWD")
-            .and_then(|directory| os_str_to_completion_bytes(&directory))?,
+        b"-" if suffix.is_some() => {
+            std::env::var_os("OLDPWD").and_then(|directory| os_bytes_owned(&directory))?
+        }
         user => crate::home::resolve(home, Some(user), lookup_home)
-            .and_then(|home| os_str_to_completion_bytes(home.as_os_str()))?,
+            .and_then(|home| os_bytes_owned(home.as_os_str()))?,
     };
     if let Some(suffix) = suffix {
         // `~/` always keeps its separator, `~+`/`~-` add one only when the
@@ -1132,9 +1112,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let name = b"part\\file";
         fs::write(dir.path().join(path_from_bytes(name).unwrap()), b"").unwrap();
-        let mut word = os_str_to_completion_bytes(dir.path().as_os_str()).unwrap();
+        let mut word = os_bytes_owned(dir.path().as_os_str()).unwrap();
         word.extend_from_slice(b"/part\\f");
-        let mut expected = os_str_to_completion_bytes(dir.path().as_os_str()).unwrap();
+        let mut expected = os_bytes_owned(dir.path().as_os_str()).unwrap();
         expected.push(b'/');
         expected.extend_from_slice(name);
         let response = complete_filenames_bytes(&word, &test_options(), &mut ());
@@ -1191,10 +1171,9 @@ mod tests {
         let logical_root = tempfile::tempdir().expect("logical PWD fixture");
         let logical = logical_root.path().join("logical-cwd");
         symlink(current.path(), &logical).expect("create logical PWD symlink");
-        let current_bytes = os_str_to_completion_bytes(current.path().as_os_str())
-            .expect("current directory bytes");
-        let logical_bytes =
-            os_str_to_completion_bytes(logical.as_os_str()).expect("logical PWD bytes");
+        let current_bytes =
+            os_bytes_owned(current.path().as_os_str()).expect("current directory bytes");
+        let logical_bytes = os_bytes_owned(logical.as_os_str()).expect("logical PWD bytes");
 
         assert!(
             current_directory_bytes_for_pwd(Some(stale.path().as_os_str()), current.path())

@@ -46,7 +46,7 @@ fn assert_ls(
     want: Option<&str>,
 ) {
     let path = path.as_ref();
-    let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
+    let replacement = os_bytes_owned(path.as_os_str()).expect("path bytes");
     assert_eq!(
         filename_ls_color_code(prefix, &replacement, None, spec).as_deref(),
         want,
@@ -77,7 +77,7 @@ fn regular_file_colors_use_the_last_literal_suffix_before_fi() {
     ] {
         let path = dir.path().join(name);
         fs::write(&path, b"").expect("write regular-file fixture");
-        let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
+        let replacement = os_bytes_owned(path.as_os_str()).expect("path bytes");
         assert_eq!(
             filename_ls_color_code(b"al", &replacement, None, spec).as_deref(),
             Some(expected),
@@ -540,15 +540,14 @@ fn filesystem_symlink_target_colors_require_a_measured_target_class() {
         ("match-plain-dir", Some("36")),
         ("match-sticky-dir", Some("32")),
     ] {
-        let replacement = os_str_to_completion_bytes(dir.path().join(name).as_os_str()).unwrap();
+        let replacement = os_bytes_owned(dir.path().join(name).as_os_str()).unwrap();
         assert_eq!(
             filename_ls_color_code(b"mat", &replacement, None, "ln=target:di=36:tw=32",).as_deref(),
             expected,
             "{name} with mode-aware target colors"
         );
     }
-    let replacement =
-        os_str_to_completion_bytes(dir.path().join("match-setuid-exec").as_os_str()).unwrap();
+    let replacement = os_bytes_owned(dir.path().join("match-setuid-exec").as_os_str()).unwrap();
     assert_eq!(
         filename_ls_color_code(b"mat", &replacement, None, "ln=target:ex=35:su=31").as_deref(),
         Some("31"),
@@ -583,7 +582,7 @@ fn filesystem_symlink_target_colors_require_a_measured_target_class() {
         if let Some(target) = target {
             symlink(target, &path).unwrap();
         }
-        let replacement = os_str_to_completion_bytes(path.as_os_str()).unwrap();
+        let replacement = os_bytes_owned(path.as_os_str()).unwrap();
         assert_eq!(
             filename_ls_color_code(b"mat", &replacement, None, LINK_TARGET_COLORS).as_deref(),
             expected,
@@ -592,7 +591,7 @@ fn filesystem_symlink_target_colors_require_a_measured_target_class() {
     }
     let target_names = ["match-exec", "match-setgid-exec", "match-both-exec"];
     for (name, expected) in target_names.iter().zip(["35", "31", "33"]) {
-        let replacement = os_str_to_completion_bytes(dir.path().join(name).as_os_str()).unwrap();
+        let replacement = os_bytes_owned(dir.path().join(name).as_os_str()).unwrap();
         assert_eq!(
             filename_ls_color_code(b"mat", &replacement, None, "ln=target:ex=35:sg=31:su=33",)
                 .as_deref(),
@@ -624,8 +623,7 @@ fn filesystem_symlink_target_colors_require_a_measured_target_class() {
     ];
     for (spec, expected) in target_fallback_cases {
         for (name, want) in target_names.iter().zip(expected) {
-            let replacement =
-                os_str_to_completion_bytes(dir.path().join(name).as_os_str()).unwrap();
+            let replacement = os_bytes_owned(dir.path().join(name).as_os_str()).unwrap();
             assert_eq!(
                 filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
                 Some(want),
@@ -649,8 +647,7 @@ fn filesystem_symlink_target_colors_require_a_measured_target_class() {
         ("ln=target:ex=target:sg=:su=", Some("target")),
     ] {
         for name in target_names {
-            let replacement =
-                os_str_to_completion_bytes(dir.path().join(name).as_os_str()).unwrap();
+            let replacement = os_bytes_owned(dir.path().join(name).as_os_str()).unwrap();
             assert_eq!(
                 filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
                 expected,
@@ -678,7 +675,7 @@ fn filesystem_symlink_target_colors_require_a_measured_target_class() {
     {
         let path = dir.path().join("match-char");
         symlink("/dev/null", &path).unwrap();
-        let replacement = os_str_to_completion_bytes(path.as_os_str()).unwrap();
+        let replacement = os_bytes_owned(path.as_os_str()).unwrap();
         assert_eq!(
             filename_ls_color_code(b"mat", &replacement, None, LINK_TARGET_COLORS).as_deref(),
             Some("39"),
@@ -700,7 +697,7 @@ fn filesystem_symlink_target_colors_require_a_measured_target_class() {
         ("match-char", "ln=target:cd=", Some("")),
         ("match-file", "ln=target", None),
     ] {
-        let replacement = os_str_to_completion_bytes(dir.path().join(name).as_os_str()).unwrap();
+        let replacement = os_bytes_owned(dir.path().join(name).as_os_str()).unwrap();
         assert_eq!(
             filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
             expected,
@@ -735,7 +732,7 @@ fn ln_target_suffix_precedence_uses_the_visible_link_spelling() {
         ("match-class", Some("31")),
         ("match-unmarked-control", Some("31")),
     ] {
-        let replacement = os_str_to_completion_bytes(dir.path().join(name).as_os_str()).unwrap();
+        let replacement = os_bytes_owned(dir.path().join(name).as_os_str()).unwrap();
         assert_eq!(
             filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
             expected,
@@ -743,8 +740,7 @@ fn ln_target_suffix_precedence_uses_the_visible_link_spelling() {
         );
     }
     // An explicitly empty visible-link suffix stays empty.
-    let link =
-        os_str_to_completion_bytes(dir.path().join("match-link-suffix.txt").as_os_str()).unwrap();
+    let link = os_bytes_owned(dir.path().join("match-link-suffix.txt").as_os_str()).unwrap();
     assert_eq!(
         filename_ls_color_code(b"mat", &link, None, "ln=target:*.txt=:fi=31").as_deref(),
         Some(""),
@@ -752,8 +748,7 @@ fn ln_target_suffix_precedence_uses_the_visible_link_spelling() {
     );
     // Preserve the existing missing-target `or` class outside the
     // measured regular-file suffix case.
-    let broken =
-        os_str_to_completion_bytes(dir.path().join("match-broken.txt").as_os_str()).unwrap();
+    let broken = os_bytes_owned(dir.path().join("match-broken.txt").as_os_str()).unwrap();
     assert_eq!(
         filename_ls_color_code(b"mat", &broken, None, "ln=target:*.txt=32:or=35").as_deref(),
         Some("35"),
@@ -774,8 +769,8 @@ fn filesystem_orphan_symlink_colors_prefer_or_over_ln() {
     fs::write(dir.path().join("match-file"), b"").expect("write target");
     symlink("match-file", dir.path().join("match-link")).expect("link fixture");
     symlink("missing-target", dir.path().join("match-orphan")).expect("orphan fixture");
-    let orphan = os_str_to_completion_bytes(dir.path().join("match-orphan").as_os_str()).unwrap();
-    let link = os_str_to_completion_bytes(dir.path().join("match-link").as_os_str()).unwrap();
+    let orphan = os_bytes_owned(dir.path().join("match-orphan").as_os_str()).unwrap();
+    let link = os_bytes_owned(dir.path().join("match-link").as_os_str()).unwrap();
     let orphan_metadata = FilenameMetadata::Filesystem {
         path: dir.path().join("match-orphan"),
         kind: CompletionFileKind::Symlink {
@@ -858,12 +853,9 @@ fn filesystem_unresolvable_symlink_targets_share_orphan_style() {
                 "{name} must fail without ENOENT"
             );
         }
-        orphans.push(
-            os_str_to_completion_bytes(dir.path().join(name).as_os_str()).expect("path bytes"),
-        );
+        orphans.push(os_bytes_owned(dir.path().join(name).as_os_str()).expect("path bytes"));
     }
-    let valid =
-        os_str_to_completion_bytes(dir.path().join("match-valid").as_os_str()).expect("path bytes");
+    let valid = os_bytes_owned(dir.path().join("match-valid").as_os_str()).expect("path bytes");
     for orphan in &orphans {
         for (spec, expected) in [
             ("ln=36:or=31", "31"),
@@ -921,8 +913,7 @@ fn filesystem_permission_denied_symlink_target_uses_orphan_style() {
         ErrorKind::PermissionDenied,
         "denied link must fail with EACCES"
     );
-    let link = os_str_to_completion_bytes(dir.path().join("match-eacces").as_os_str())
-        .expect("path bytes");
+    let link = os_bytes_owned(dir.path().join("match-eacces").as_os_str()).expect("path bytes");
     for (spec, expected) in [
         ("ln=36:or=31", "31"),
         ("ln=target", "target"),
@@ -1005,7 +996,7 @@ fn executable_files_use_measured_setuid_and_setgid_classes() {
         ("match-both", 0o6755, "33"),
     ] {
         let path = file_with_mode(dir.path(), name, mode);
-        let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
+        let replacement = os_bytes_owned(path.as_os_str()).expect("path bytes");
         assert_eq!(
             filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
             Some(expected),
@@ -1068,7 +1059,7 @@ fn ls_color_malformed_spec_disables_all_coloring() {
     let dir = tempfile::tempdir().expect("temp dir");
     let path = dir.path().join("match.txt");
     fs::write(&path, b"").expect("write regular-file fixture");
-    let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
+    let replacement = os_bytes_owned(path.as_os_str()).expect("path bytes");
     let color = |spec| filename_ls_color_code(b"mat", &replacement, None, spec);
     for (spec, expected) in [
         ("fi=34", Some("34")),
@@ -1157,9 +1148,8 @@ fn executable_su_sg_inactive_colors_fall_through_to_suffix() {
         );
     }
     symlink("match-exec.txt", dir.path().join("match-lex.txt")).expect("link fixture");
-    let replacement = |name: &str| {
-        os_str_to_completion_bytes(dir.path().join(name).as_os_str()).expect("path bytes")
-    };
+    let replacement =
+        |name: &str| os_bytes_owned(dir.path().join(name).as_os_str()).expect("path bytes");
     for (name, spec, expected) in [
         ("match-exec.txt", "ex=:*.txt=32:fi=34", Some("32")),
         ("match-exec.txt", "ex=:fi=34", Some("34")),
@@ -1329,7 +1319,7 @@ fn ln_target_directory_targets_follow_measured_tw_ow_st_fallbacks() {
             .zip(expected.iter())
         {
             let replacement =
-                os_str_to_completion_bytes(dir.path().join(link).as_os_str()).expect("path bytes");
+                os_bytes_owned(dir.path().join(link).as_os_str()).expect("path bytes");
             assert_eq!(
                 filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
                 Some(*want),
@@ -1377,7 +1367,7 @@ fn hardlinked_regular_files_use_measured_mh_fallback_and_precedence() {
             .into_iter()
             .zip(expected)
         {
-            let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
+            let replacement = os_bytes_owned(path.as_os_str()).expect("path bytes");
             let metadata = FilenameMetadata::Filesystem {
                 path: path.to_path_buf(),
                 kind: CompletionFileKind::RegularFile,
@@ -1427,7 +1417,7 @@ fn hardlinked_executable_files_keep_ex_class() {
     let spec = "ex=32:mh=31";
     for name in ["match-hard", "match-single"] {
         let path = dir.path().join(name);
-        let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
+        let replacement = os_bytes_owned(path.as_os_str()).expect("path bytes");
         let metadata = FilenameMetadata::Filesystem {
             path: path.clone(),
             kind: CompletionFileKind::Executable,
@@ -1511,7 +1501,7 @@ fn multihardlink_visible_links_use_mh_for_regular_file_targets() {
         ("match-single", "30"),
     ] {
         let path = dir.path().join(name);
-        let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
+        let replacement = os_bytes_owned(path.as_os_str()).expect("path bytes");
         assert_eq!(
             filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
             Some(want),
@@ -1538,7 +1528,7 @@ fn multihardlink_visible_links_use_mh_for_regular_file_targets() {
         ("match-hard", "30"),
     ] {
         let path = dir.path().join(name);
-        let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
+        let replacement = os_bytes_owned(path.as_os_str()).expect("path bytes");
         assert_eq!(
             filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
             Some(want),
@@ -1588,7 +1578,7 @@ fn inactive_ex_and_setid_classes_reach_mh_for_multihardlink_files() {
     for (spec, expected) in cases {
         for (name, want) in expected.iter() {
             let path = dir.path().join(name);
-            let replacement = os_str_to_completion_bytes(path.as_os_str()).expect("path bytes");
+            let replacement = os_bytes_owned(path.as_os_str()).expect("path bytes");
             assert_eq!(
                 filename_ls_color_code(b"mat", &replacement, None, spec).as_deref(),
                 Some(*want),

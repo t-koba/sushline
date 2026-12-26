@@ -8,8 +8,10 @@
   and leave existing file permissions unchanged. Full writes and truncations
   set permissions directly on the temporary file they created.
 
-## Completion
+## Editing and completion
 
+- Large bracketed pastes no longer rescan the entire paste for every
+  incoming byte.
 - Completion handles large match lists and long shared prefixes faster.
   If a hook supplies a sort key containing a NUL byte, the whole list
   now uses byte order.

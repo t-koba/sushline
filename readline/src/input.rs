@@ -13,15 +13,6 @@ mod search;
 const BRACKETED_PASTE_START_SEQUENCE: &[u8] = b"\x1b[200~";
 const BRACKETED_PASTE_END_SEQUENCE: &[u8] = b"\x1b[201~";
 
-// GNU Readline normalizes CR while collecting bracketed-paste input.
-fn normalize_bracketed_paste_carriage_returns(bytes: &mut [u8]) {
-    for byte in bytes {
-        if *byte == b'\r' {
-            *byte = b'\n';
-        }
-    }
-}
-
 impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
@@ -548,28 +539,19 @@ where
         input: KeyBytes<'_>,
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
-        let mut combined = std::mem::take(&mut state.paste.bracketed_paste_pending);
-        let pending_len = combined.len();
-        combined.extend_from_slice(input.as_slice());
-        let Some(end_pos) = combined
-            .windows(BRACKETED_PASTE_END_SEQUENCE.len())
-            .position(|window| window == BRACKETED_PASTE_END_SEQUENCE)
-        else {
-            // Do not expose or edit a partial paste before its complete end marker.
-            normalize_bracketed_paste_carriage_returns(&mut combined[pending_len..]);
-            state.paste.bracketed_paste_pending = combined;
-            return Ok(EditorOutcome::Continue);
-        };
-        let mut payload = combined[..end_pos].to_vec();
-        normalize_bracketed_paste_carriage_returns(&mut payload);
-        // Bytes after the end marker are ordinary input, not paste payload.
-        let consumed = end_pos + BRACKETED_PASTE_END_SEQUENCE.len() - pending_len;
-        if !payload.is_empty() {
-            self.insert_literal(state, &payload, false);
-        }
-        self.finish_bracketed_paste(state);
-        if consumed < input.as_slice().len() {
-            return self.handle_key_bytes(state, input.suffix(consumed), hooks);
+        let pending = &mut state.paste.bracketed_paste_pending;
+        for (index, &byte) in input.as_slice().iter().enumerate() {
+            // Only a marker ending at this byte can be new, even when the
+            // terminal delivers the paste one byte at a time.
+            pending.push(if byte == b'\r' { b'\n' } else { byte });
+            if pending.ends_with(BRACKETED_PASTE_END_SEQUENCE) {
+                pending.truncate(pending.len() - BRACKETED_PASTE_END_SEQUENCE.len());
+                self.finish_bracketed_paste(state);
+                if index + 1 < input.as_slice().len() {
+                    return self.handle_key_bytes(state, input.suffix(index + 1), hooks);
+                }
+                break;
+            }
         }
         Ok(EditorOutcome::Continue)
     }

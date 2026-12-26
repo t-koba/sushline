@@ -351,7 +351,7 @@ fn interior_point_in_utf8_scalar_mode_keeps_bytes_at_unit_start() {
         let mut buffer = LineBuffer::from_bytes(bytes.clone());
         buffer.set_point(point);
         let (rendered, point_width) = buffer.render_text(None, options.clone(), 0);
-        let rendered_bytes = rendered_string_to_bytes(&rendered);
+        let rendered_bytes = rendered_string_to_bytes(&rendered).into_owned();
         if let Some(first) = &baseline {
             assert_eq!(&rendered_bytes, first, "point={point}");
         } else {

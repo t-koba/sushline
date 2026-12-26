@@ -650,8 +650,10 @@ where
         state: &mut EditorState,
         rows: &[String],
     ) -> std::io::Result<()> {
+        let mut bytes = Vec::new();
         for row in rows {
-            let mut bytes = crate::buffer::rendered_string_to_bytes(row);
+            bytes.clear();
+            crate::buffer::append_rendered_bytes(&mut bytes, row);
             // Measure the newline with its row: CR cancels any deferred wrap.
             bytes.extend_from_slice(b"\r\n");
             self.write_tracked_bytes(state, &bytes)?;
@@ -1105,7 +1107,7 @@ mod tests {
         assert_eq!(items.len(), 2);
         let emitted: Vec<Vec<u8>> = items
             .iter()
-            .map(|item| rendered_string_to_bytes(item))
+            .map(|item| rendered_string_to_bytes(item).into_owned())
             .collect();
         for expected in [doubled.into_bytes(), marked.into_bytes()] {
             assert!(
@@ -1247,7 +1249,7 @@ mod tests {
         assert!(!edited);
         let emitted: Vec<Vec<u8>> = items
             .iter()
-            .map(|item| rendered_string_to_bytes(item))
+            .map(|item| rendered_string_to_bytes(item).into_owned())
             .collect();
         let span =
             |name: &[u8]| [b"\x1b[34mmatch-".as_slice(), name, b"\x1b[0m".as_slice()].concat();
@@ -1269,7 +1271,7 @@ mod tests {
         assert!(!edited);
         let emitted: Vec<Vec<u8>> = items
             .iter()
-            .map(|item| rendered_string_to_bytes(item))
+            .map(|item| rendered_string_to_bytes(item).into_owned())
             .collect();
         let reset_span = |name: &[u8]| [b"match-".as_slice(), name, b"\x1b[0m".as_slice()].concat();
         for name in [b"\xff".as_slice(), b"\xc3".as_slice(), "é".as_bytes()] {
@@ -1325,7 +1327,7 @@ mod tests {
             assert!(!edited);
             let mut emitted: Vec<Vec<u8>> = items
                 .iter()
-                .map(|item| rendered_string_to_bytes(item))
+                .map(|item| rendered_string_to_bytes(item).into_owned())
                 .collect();
             emitted.sort();
             emitted

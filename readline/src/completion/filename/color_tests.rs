@@ -236,7 +236,7 @@ fn ls_color_values_decode_gnu_backslash_escapes() {
         assert_eq!(
             ls_color_type_code(spec, "di")
                 .as_deref()
-                .map(crate::buffer::rendered_string_to_bytes),
+                .map(|text| crate::buffer::rendered_string_to_bytes(text).into_owned()),
             Some(expected),
             "{spec:?}"
         );
@@ -285,7 +285,7 @@ fn ls_color_values_decode_gnu_backslash_escapes() {
         assert_eq!(
             ls_color_type_code(spec, "di")
                 .as_deref()
-                .map(crate::buffer::rendered_string_to_bytes),
+                .map(|text| crate::buffer::rendered_string_to_bytes(text).into_owned()),
             Some(expected.to_vec()),
             "{spec:?}"
         );

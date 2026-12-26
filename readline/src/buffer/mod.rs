@@ -5,8 +5,8 @@ pub(crate) use render::{
     DisplayBuffer, RenderOptions, SEARCH_TAB_CORRECTION, SEARCH_TAB_CORRECTIONS, tab_expansion,
 };
 pub(crate) use render::{
-    RAW_BYTE_MARKER, append_bytes_lossless, bytes_decoded_lossless, bytes_lossless,
-    display_search_query_bytes, escape_raw_marker, rendered_string_to_bytes,
+    RAW_BYTE_MARKER, append_bytes_lossless, append_rendered_bytes, bytes_decoded_lossless,
+    bytes_lossless, display_search_query_bytes, escape_raw_marker, rendered_string_to_bytes,
 };
 use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete};
 use word::*;

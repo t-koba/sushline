@@ -297,7 +297,7 @@ fn byte_prompt_renders_to_exact_terminal_bytes() {
     let with_right =
         Prompt::from_bytes(b"P\xff> ".to_vec()).with_right_prompt_bytes(b"R\xff".to_vec());
     let right_rendered = with_right.right_prompt().unwrap().visible_rendered();
-    assert_eq!(rendered_string_to_bytes(&right_rendered), b"R\xff");
+    assert_eq!(rendered_string_to_bytes(&right_rendered).as_ref(), b"R\xff");
 }
 
 #[test]

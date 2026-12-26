@@ -254,38 +254,31 @@ pub(crate) fn bytes_decoded_lossless(bytes: &[u8]) -> String {
 /// A marked byte is written as the marker and the byte's placeholder, and a
 /// genuine marker is written twice; every other character is written as
 /// itself.
-pub(crate) fn rendered_string_to_bytes(rendered: &str) -> Vec<u8> {
-    let mut out = Vec::with_capacity(rendered.len());
-    let mut chars = rendered.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch != RAW_BYTE_MARKER {
-            push_char_bytes(&mut out, ch);
-            continue;
-        }
-        match chars.peek().copied() {
-            // A genuine marker, escaped by writing it twice.
-            Some(RAW_BYTE_MARKER) => {
-                chars.next();
-                push_char_bytes(&mut out, RAW_BYTE_MARKER);
-            }
-            // A raw byte, written as the marker and the byte's placeholder.
-            Some(next) => match private_byte_value(next) {
-                Some(byte) => {
-                    chars.next();
-                    out.push(byte);
-                }
-                None => push_char_bytes(&mut out, RAW_BYTE_MARKER),
-            },
-            None => push_char_bytes(&mut out, RAW_BYTE_MARKER),
-        }
+pub(crate) fn rendered_string_to_bytes(rendered: &str) -> Cow<'_, [u8]> {
+    if !rendered.contains(RAW_BYTE_MARKER) {
+        return Cow::Borrowed(rendered.as_bytes());
     }
-    out
+    let mut out = Vec::with_capacity(rendered.len());
+    append_rendered_bytes(&mut out, rendered);
+    Cow::Owned(out)
 }
 
-/// The bytes of a character.
-fn push_char_bytes(out: &mut Vec<u8>, ch: char) {
-    let mut buf = [0; 4];
-    out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+pub(crate) fn append_rendered_bytes(out: &mut Vec<u8>, mut rendered: &str) {
+    while let Some((plain, rest)) = rendered.split_once(RAW_BYTE_MARKER) {
+        out.extend_from_slice(plain.as_bytes());
+        if let Some(ch) = rest.chars().next()
+            && let Some(byte) = private_byte_value(ch)
+        {
+            out.push(byte);
+            rendered = &rest[ch.len_utf8()..];
+        } else {
+            // A doubled marker encodes one genuine marker. Preserve an
+            // unpaired marker literally as well.
+            out.extend_from_slice(RAW_BYTE_MARKER.encode_utf8(&mut [0; 4]).as_bytes());
+            rendered = rest.strip_prefix(RAW_BYTE_MARKER).unwrap_or(rest);
+        }
+    }
+    out.extend_from_slice(rendered.as_bytes());
 }
 
 impl LineBuffer {
@@ -858,7 +851,10 @@ mod tests {
         // column. Ordinary buffer TAB expansion still writes spaces.
         let (rendered, columns) = display_search_query_bytes(b"\t", 26);
         assert_eq!(rendered, "\t\x1b[C\x1b[C\x1b[C");
-        assert_eq!(rendered_string_to_bytes(&rendered), b"\t\x1b[C\x1b[C\x1b[C");
+        assert_eq!(
+            rendered_string_to_bytes(&rendered).as_ref(),
+            b"\t\x1b[C\x1b[C\x1b[C"
+        );
         assert_eq!(columns, 9);
 
         let (rendered, columns) = display_search_query_bytes(b"a\tb", 26);

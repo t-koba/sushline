@@ -557,7 +557,9 @@ fn len_chars_cache_tracks_content_mutations() {
     assert_eq!(buffer.len_chars(), 3);
     buffer.insert_char('\u{3042}');
     assert_eq!(buffer.len_chars(), 4);
-    buffer.delete_range_bytes(0, buffer.as_bytes().len());
+    buffer.kill_to_start();
+    assert_eq!(buffer.len_chars(), 2);
+    buffer.kill_to_end();
     assert_eq!(buffer.len_chars(), 0);
 
     // Completing an incomplete trailing sequence keeps one character.

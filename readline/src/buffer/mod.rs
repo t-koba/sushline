@@ -695,15 +695,16 @@ impl LineBuffer {
         let left_start = bounds[left_index];
         let left_end = bounds[left_index + 1];
         let right_end = bounds[right_index + 1];
-        let left = self.bytes[left_start..left_end].to_vec();
-        let following = self.bytes[left_end..right_end].to_vec();
-        let mut replacement = Vec::with_capacity(following.len() + left.len());
-        replacement.extend_from_slice(&following);
-        replacement.extend_from_slice(&left);
-        self.invalidate_len_chars();
-        self.bytes.splice(left_start..right_end, replacement);
-        self.point = right_end;
+        self.rotate_to_end(left_start, left_end, right_end);
         true
+    }
+
+    /// Move start..middle past middle..end. Reordering raw bytes can
+    /// change UTF-8 decoding at either boundary.
+    fn rotate_to_end(&mut self, start: usize, middle: usize, end: usize) {
+        self.invalidate_len_chars();
+        self.bytes[start..end].rotate_left(middle - start);
+        self.point = end;
     }
 
     /// Transpose in byte-oriented mode. GNU takes the left unit one raw byte
@@ -734,14 +735,7 @@ impl LineBuffer {
             }
             right_end = next;
         }
-        let left = self.bytes[left_start..point].to_vec();
-        let following = self.bytes[point..right_end].to_vec();
-        let mut replacement = Vec::with_capacity(following.len() + left.len());
-        replacement.extend_from_slice(&following);
-        replacement.extend_from_slice(&left);
-        self.invalidate_len_chars();
-        self.bytes.splice(left_start..right_end, replacement);
-        self.point = right_end;
+        self.rotate_to_end(left_start, point, right_end);
         true
     }
 

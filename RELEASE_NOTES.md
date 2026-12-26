@@ -21,6 +21,7 @@
 - Undo restores the cursor at the original edit even when identical text
   follows a character deletion, word kill, yank or vi put. In vi mode,
   `3.` after `P` inserts three intact copies, even for multi-character text.
+- `LineBuffer::len_chars` stays current after killing part or all of a line.
 - Repeating Meta-. past a missing numbered argument preserves the rest of
   the line and continues to the next history entry. A negative repeat
   reverses direction until you reverse it again.

@@ -871,25 +871,17 @@ impl LineBuffer {
 
     /// Kill to start.
     pub fn kill_to_start(&mut self) -> Vec<u8> {
-        let killed = self.bytes[..self.point].to_vec();
-        self.bytes.drain(..self.point);
-        self.point = 0;
-        killed
+        self.delete_range_bytes(0, self.point)
     }
 
     /// Kill to end.
     pub fn kill_to_end(&mut self) -> Vec<u8> {
-        let killed = self.bytes[self.point..].to_vec();
-        self.bytes.truncate(self.point);
-        killed
+        self.delete_range_bytes(self.point, self.bytes.len())
     }
 
     /// Kill whole line.
     pub fn kill_whole_line(&mut self) -> Vec<u8> {
-        let killed = self.bytes.clone();
-        self.bytes.clear();
-        self.point = 0;
-        killed
+        self.delete_range_bytes(0, self.bytes.len())
     }
 
     /// Backward kill word.
@@ -1006,44 +998,18 @@ impl LineBuffer {
         }
         let is_word = word_matcher(break_chars, unicode);
 
-        // Resolve GNU's four word boundaries on a copy so an invalid
-        // selection leaves the original text and point unchanged.
-        let mut cursor = self.clone();
-        cursor.move_words_by_count(count, true, is_word);
-        let right_end = cursor.point;
-        cursor.move_words_by_count(1, false, is_word);
-        let right_start = cursor.point;
-        cursor.move_words_by_count(count, false, is_word);
-        let left_start = cursor.point;
-        cursor.move_words_by_count(1, true, is_word);
-        let left_end = cursor.point;
-
-        if left_start == right_start || right_start < left_end {
-            return false;
-        }
-
-        self.swap_word_ranges(left_start, left_end, right_start, right_end);
-        true
-    }
-
-    /// Replace `left_start..right_end` with the right range, the text between
-    /// the ranges, and the left range.
-    fn swap_word_ranges(
-        &mut self,
-        left_start: usize,
-        left_end: usize,
-        right_start: usize,
-        right_end: usize,
-    ) {
-        let left = self.bytes[left_start..left_end].to_vec();
-        let middle = self.bytes[left_end..right_start].to_vec();
-        let right = self.bytes[right_start..right_end].to_vec();
-        let mut replacement = Vec::with_capacity(right.len() + middle.len() + left.len());
-        replacement.extend_from_slice(&right);
-        replacement.extend_from_slice(&middle);
-        replacement.extend_from_slice(&left);
-        self.bytes.splice(left_start..right_end, replacement);
-        self.point = right_end;
+        // Motions only change point. Restore it before validating the ranges.
+        let origin = self.point;
+        self.move_words_by_count(count, true, is_word);
+        let right_end = self.point;
+        self.move_words_by_count(1, false, is_word);
+        let right_start = self.point;
+        self.move_words_by_count(count, false, is_word);
+        let left_start = self.point;
+        self.move_words_by_count(1, true, is_word);
+        let left_end = self.point;
+        self.point = origin;
+        self.transpose_word_ranges(left_start, left_end, right_start, right_end)
     }
 
     fn move_words_by_count<F>(&mut self, count: i32, forward: bool, is_word: F)
@@ -1091,7 +1057,9 @@ impl LineBuffer {
         {
             return false;
         }
-        self.swap_word_ranges(left_start, left_end, right_start, right_end);
+        // Left, gap, right -> gap, left, right -> right, gap, left.
+        self.rotate_to_end(left_start, left_end, right_start);
+        self.rotate_to_end(left_start, right_start, right_end);
         true
     }
 
@@ -1111,8 +1079,7 @@ impl LineBuffer {
                 };
                 (previous_start, previous_end, left_start, left_end)
             };
-        self.swap_word_ranges(left_start, left_end, right_start, right_end);
-        true
+        self.transpose_word_ranges(left_start, left_end, right_start, right_end)
     }
 
     /// Toggle case at point, returning whether GNU would ring for it.

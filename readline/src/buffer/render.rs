@@ -400,53 +400,6 @@ impl LineBuffer {
         spans
     }
 
-    /// Move screen line.
-    pub(crate) fn move_screen_line(
-        &mut self,
-        prompt_width: usize,
-        columns: usize,
-        rows: isize,
-        options: RenderOptions<'_>,
-    ) {
-        let columns = columns.max(1);
-        let positions = self
-            .display_buffer(&[])
-            .screen_positions(prompt_width, columns, options);
-        let Some(&(current_row, current_col)) = positions
-            .iter()
-            .find_map(|(idx, pos)| (*idx == self.point).then_some(pos))
-        else {
-            return;
-        };
-        let target_row = if rows < 0 {
-            current_row.saturating_sub(rows.unsigned_abs())
-        } else {
-            current_row.saturating_add(rows as usize)
-        };
-        let mut best: Option<(usize, usize)> = None;
-        for (idx, (row, col)) in positions {
-            if row != target_row {
-                continue;
-            }
-            if col >= current_col {
-                self.point = idx;
-                return;
-            }
-            // Lower-column fallback keeps the nearest cell: interior bytes
-            // of a valid scalar share the scalar-start cell, so only a
-            // strictly nearer column replaces the candidate. This retains
-            // the first byte index at each cell, which `screen_positions`
-            // orders as the scalar boundary.
-            match best {
-                Some((best_col, _)) if col <= best_col => {}
-                _ => best = Some((col, idx)),
-            }
-        }
-        if let Some((_, idx)) = best {
-            self.point = idx;
-        }
-    }
-
     /// Indivisible display units on the prompt's absolute tab-stop basis.
     #[cfg(test)]
     pub(crate) fn horizontal_line(

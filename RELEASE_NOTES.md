@@ -16,6 +16,8 @@
 
 - `forward-byte` and `backward-byte` reverse direction for negative counts
   and ring once if the requested movement goes past either end.
+  `next-screen-line` and `previous-screen-line` move by one terminal width
+  in characters, regardless of the numeric argument.
 - Changing word case keeps the cursor in the right place when a letter
   changes UTF-8 length, and preserves non-UTF-8 bytes in the word.
 - Counted inserts, character deletions, word kills and Unix rubouts shift

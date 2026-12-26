@@ -200,22 +200,19 @@ where
                 }
                 state.after_cursor_motion();
             }
-            "next-screen-line" => {
+            "next-screen-line" | "previous-screen-line" => {
+                // GNU moves one terminal width in characters, not display
+                // cells, regardless of the numeric argument.
+                state.take_numeric_arg();
                 let columns = self.tracked_terminal_columns(state);
-                let base_column = self.current_buffer_base_column(state);
-                let count = repeat_count(state.take_numeric_arg()) as isize;
-                state
-                    .buffer
-                    .move_screen_line(base_column, columns, count, self.render_options());
-                state.after_cursor_motion();
-            }
-            "previous-screen-line" => {
-                let columns = self.tracked_terminal_columns(state);
-                let base_column = self.current_buffer_base_column(state);
-                let count = repeat_count(state.take_numeric_arg()) as isize;
-                state
-                    .buffer
-                    .move_screen_line(base_column, columns, -count, self.render_options());
+                if !step_chars(
+                    state,
+                    command == "next-screen-line",
+                    self.char_motion_is_bytewise(),
+                    columns,
+                ) {
+                    self.ding()?;
+                }
                 state.after_cursor_motion();
             }
             "shell-backward-word" | "shell-forward-word" => {
@@ -305,9 +302,17 @@ fn move_by_char_vi_forward(state: &mut EditorState, bytewise: bool) -> bool {
 /// no step at all was possible. A zero count or a satisfied count is silent.
 fn move_by_char(state: &mut EditorState, forward: bool, bytewise: bool) -> bool {
     let arg = state.take_numeric_arg().unwrap_or(1);
-    let moving_forward = forward != (arg < 0);
+    step_chars(
+        state,
+        forward != (arg < 0),
+        bytewise,
+        arg.unsigned_abs() as usize,
+    )
+}
+
+fn step_chars(state: &mut EditorState, moving_forward: bool, bytewise: bool, count: usize) -> bool {
     let mut moved = false;
-    for _ in 0..arg.unsigned_abs() {
+    for _ in 0..count {
         let stepped = if moving_forward {
             state.move_forward_unit(bytewise)
         } else {

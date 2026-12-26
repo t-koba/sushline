@@ -791,25 +791,31 @@ fn unwrapped_ansi_prompt_redisplay_counts_unmarked_escapes() {
 #[test]
 fn bash_readline_and_sushline_accept_same_screen_line_motion() {
     let size = pty_size(4, 20);
-    for (command, keys) in [
+    let env = [("LC_ALL", "C.UTF-8")];
+    for (command, keys, expected) in [
         (
             "previous-screen-line",
-            b"abcdefghij klmnopqrst uvwxyz\x0fX\r".as_slice(),
+            "abcdefghij klmnopqrst uvwxyz\x0fX\r",
+            "abcdefghXij klmnopqrst uvwxyz",
         ),
+        // A double-width scalar still counts once; the argument is ignored.
         (
             "next-screen-line",
-            b"abcdefghij klmnopqrst uvwxyz\x01\x0fX\r".as_slice(),
+            "中abcdefghijklmnopqrstuvwxy\x01\x1b3\x0fX\r",
+            "中abcdefghijklmnopqrsXtuvwxy",
         ),
     ] {
         let inputrc = format!(r#""\C-o": {command}"#);
-        let bash = run_bash_readline_with_size(keys, &inputrc, &[], size);
-        let sushline = run_sushline_harness_with_size(keys, &inputrc, &[], size);
-
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "command={command}\nbash={bash}\nsushline={sushline}"
-        );
+        let bash = run_bash_readline_with_size_and_env(keys.as_bytes(), &inputrc, &[], size, &env);
+        let sushline =
+            run_sushline_harness_with_size_and_env(keys.as_bytes(), &inputrc, &[], size, &env);
+        for output in [&bash, &sushline] {
+            assert_eq!(
+                accepted_line(output).as_deref(),
+                Some(expected),
+                "{command}: {output}"
+            );
+        }
     }
 }
 

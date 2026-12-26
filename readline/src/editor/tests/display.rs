@@ -260,7 +260,6 @@ fn prompt_base_column_uses_actual_prompt_cell_geometry() {
     state.display.initial_column = 4;
     let geometry = Prompt::new("P> ").horizontal_line();
     assert_eq!(line.buffer_base_column(&state, &geometry), 7);
-    assert_eq!(line.current_buffer_base_column(&state), 7);
 
     // A row after an explicit CR/LF starts at column zero. A tab uses the
     // terminal's stop from the host-observed origin.

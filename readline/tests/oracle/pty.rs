@@ -1378,7 +1378,7 @@ pub(super) fn run_sushline_harness_with_size(
     run_sushline_harness_with_size_and_env(keys, inputrc, history, size, &[])
 }
 
-fn run_sushline_harness_with_size_and_env(
+pub(super) fn run_sushline_harness_with_size_and_env(
     keys: &[u8],
     inputrc: &str,
     history: &[&str],

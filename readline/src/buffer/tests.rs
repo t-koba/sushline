@@ -336,10 +336,6 @@ fn interior_utf8_scalar_point_maps_to_scalar_start_on_wrapped_line() {
         assert_eq!((row, col), start_pos);
         assert_eq!(total_row, 2);
         assert_eq!(buffer.as_bytes(), bytes);
-
-        buffer.move_screen_line(prompt_width, columns, 1, options.clone());
-        assert_eq!(buffer.point(), bytes.len());
-        assert_eq!(buffer.as_bytes(), bytes);
     }
 }
 
@@ -367,21 +363,6 @@ fn interior_point_in_utf8_scalar_mode_keeps_bytes_at_unit_start() {
     assert_eq!(widths[2], widths[0], "widths={widths:?}");
     assert!(widths[3] > widths[0], "widths={widths:?}");
     assert!(widths[4] > widths[3], "widths={widths:?}");
-}
-
-#[test]
-fn vertical_move_down_lands_on_scalar_boundary() {
-    // Interior bytes share the scalar-start cell for coordinate lookup;
-    // the lower-column fallback must keep the first index at that cell,
-    // which is the scalar boundary, so editing keeps the scalar intact.
-    let bytes = "a中".as_bytes().to_vec();
-    let mut buffer = LineBuffer::from_bytes(bytes.clone());
-    buffer.set_point(0);
-    buffer.move_screen_line(1, 2, 1, RenderOptions::default());
-    assert_eq!(buffer.point(), 1);
-    buffer.insert_char('X');
-    assert_eq!(buffer.as_bytes(), "aX中".as_bytes());
-    assert_eq!(std::str::from_utf8(buffer.as_bytes()).unwrap(), "aX中");
 }
 
 #[test]

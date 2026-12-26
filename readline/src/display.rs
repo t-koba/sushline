@@ -399,11 +399,6 @@ where
         self.tracked_terminal_size(state).rows as usize
     }
 
-    pub(super) fn current_buffer_base_column(&self, state: &EditorState) -> usize {
-        let (_, _, line) = self.effective_prompt_with_geometry(state);
-        self.buffer_base_column(state, &line)
-    }
-
     /// Seed display geometry for a prompt the host has already written.
     pub(crate) fn note_prompt_already_displayed(&self, state: &mut EditorState) {
         state.display.last_terminal_size = self

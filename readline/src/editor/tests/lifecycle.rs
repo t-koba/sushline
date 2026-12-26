@@ -1,5 +1,13 @@
 use super::*;
 
+fn bell_count(line: &Editor<MemoryTerminal>) -> usize {
+    line.terminal
+        .out
+        .bytes()
+        .filter(|byte| *byte == b'\x07')
+        .count()
+}
+
 #[test]
 fn editor_reports_orphan_else_without_failing_the_inputrc_load() {
     let dir = tempfile::tempdir().unwrap();
@@ -1847,13 +1855,6 @@ fn invalid_utf8_search_prefix_preserves_query_editing_commands() {
         history.reset_cursor();
         history
     }
-    fn bell_count(line: &Editor<MemoryTerminal>) -> usize {
-        line.terminal
-            .out
-            .bytes()
-            .filter(|byte| *byte == b'\x07')
-            .count()
-    }
     // An empty prior query stays active: Ctrl-A keeps the stale byte while
     // Ctrl-W and Ctrl-Y discard it. With no match they ring twice on the
     // measured Readline 8.3 host.
@@ -1972,13 +1973,6 @@ fn invalid_utf8_search_prefix_preserves_query_editing_commands() {
 
 #[test]
 fn invalid_utf8_search_prefix_ends_on_configured_escape_terminator() {
-    fn bell_count(line: &Editor<MemoryTerminal>) -> usize {
-        line.terminal
-            .out
-            .bytes()
-            .filter(|byte| *byte == b'\x07')
-            .count()
-    }
     // An empty prior query ends the search without adding the stale byte.
     let mut line = Editor::new(Config::default(), MemoryTerminal::default(), History::new());
     line.variables.use_utf8_io_defaults();

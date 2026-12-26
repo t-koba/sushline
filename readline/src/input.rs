@@ -296,7 +296,10 @@ where
             }
             state.input.applied_command = false;
             state.input.changed_display = false;
-            let outcome = self.dispatch_stream_byte(state, byte, !rest.is_empty(), hooks)?;
+            state.input.typeahead = !rest.is_empty();
+            let outcome = self.dispatch_stream_byte(state, byte, state.input.typeahead, hooks);
+            state.input.typeahead = false;
+            let outcome = outcome?;
             if state.input.interrupted {
                 return Ok((outcome, rest.to_vec(), drawn));
             }
@@ -379,8 +382,13 @@ where
             if boundary {
                 ends = &ends[1..];
             }
-            outcome =
-                self.dispatch_stream_byte(state, byte, !boundary && !rest.is_empty(), hooks)?;
+            // Recorded key boundaries matter for ESC, but even the last key
+            // in a macro is replayed input and should not delay the next key.
+            let outer = std::mem::replace(&mut state.input.typeahead, true);
+            let result =
+                self.dispatch_stream_byte(state, byte, !boundary && !rest.is_empty(), hooks);
+            state.input.typeahead = outer;
+            outcome = result?;
             if state.input.interrupted || !matches!(outcome, EditorOutcome::Continue) {
                 break;
             }

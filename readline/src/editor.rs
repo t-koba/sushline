@@ -398,14 +398,24 @@ where
 
     /// Set the pause for `blink-matching-paren` and return its previous value.
     ///
-    /// Built-in redisplay waits synchronously, even in a host-driven session,
-    /// but never requests a pause longer than the remaining read budget.
+    /// Built-in redisplay skips the pause during macro playback and when
+    /// input is already buffered. Otherwise it waits synchronously, even in
+    /// a host-driven session, for at most the remaining read budget.
     /// `Duration::ZERO` skips the wait, not the cursor moves.
     pub fn set_paren_blink_timeout(&mut self, timeout: Duration) -> Duration {
         std::mem::replace(&mut self.config.paren_blink_timeout, timeout)
     }
 
+    fn has_queued_input(&self) -> bool {
+        !self.pending_macro_replay.bytes.is_empty()
+            || !self.pending_input.bytes.is_empty()
+            || !self.pending_events.is_empty()
+    }
+
     pub(crate) fn pause_for_blink(&self, state: &EditorState) {
+        if state.input.typeahead || self.has_queued_input() {
+            return;
+        }
         let mut pause = self.config.paren_blink_timeout;
         if let Some(deadline) = state.read_deadline {
             pause = pause.min(deadline.saturating_duration_since(std::time::Instant::now()));

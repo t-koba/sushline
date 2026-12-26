@@ -3,6 +3,8 @@ use std::ops::Range;
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct InputState {
+    /// The current key has more input behind it or is part of a macro expansion.
+    pub(crate) typeahead: bool,
     pub(crate) quoted_insert: bool,
     /// Remaining raw bytes for a negative-count quoted insert.
     pub(crate) quoted_insert_remaining: u32,

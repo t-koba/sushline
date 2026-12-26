@@ -19,7 +19,8 @@
   once on overshoot. `next-screen-line` and `previous-screen-line` move one
   terminal width in characters regardless of count.
 - `blink-matching-paren` also matches brackets and braces. An explicit
-  numeric argument suppresses the blink.
+  numeric argument suppresses the blink. Buffered input and macro playback
+  no longer pause at each match.
 - Keyboard macros replay individually typed letters, multibyte characters,
   quoted input, pastes and history searches. Esc can end a search without
   turning the next key into a Meta command. Inputrc macros can search and

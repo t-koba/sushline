@@ -1178,11 +1178,7 @@ impl<'a, T: TerminalIo, H: HistoryBackend> ReadLineSession<'a, T, H> {
     pub fn next_timeout(&self) -> Option<Duration> {
         let read = self.active.as_ref()?;
         let editor = &read.cleanup.editor;
-        if read.pre_input_due
-            || !editor.pending_macro_replay.bytes.is_empty()
-            || !editor.pending_input.bytes.is_empty()
-            || !editor.pending_events.is_empty()
-        {
+        if read.pre_input_due || editor.has_queued_input() {
             return Some(Duration::ZERO);
         }
         let now = Instant::now();

@@ -173,6 +173,14 @@ impl EditorState {
         self.macro_state.last_recorded_self_insert = is_self_insert;
     }
 
+    /// Search and replacement targets bypass keymap dispatch, except ESC
+    /// which re-enters it as a prefix and is recorded with its binding.
+    pub(crate) fn record_character_argument(&mut self, key: &[u8]) {
+        if key != [0x1b] {
+            self.record_macro_raw_keys(key);
+        }
+    }
+
     pub(crate) fn record_macro_raw_keys(&mut self, bytes: &[u8]) {
         if !self.macro_state.replaying_macro
             && let Some(macro_bytes) = self.macro_state.keyboard_macro.as_mut()

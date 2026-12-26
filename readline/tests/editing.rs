@@ -1798,7 +1798,8 @@ fn operate_and_get_next_prefills_next_readline() {
 #[test]
 fn keyboard_macros_replay_literal_input_and_query_exit_keys_once() {
     for (body, expected) in [
-        (b"\x12needle\n".as_slice(), "find !needle"),
+        (b"\x10\x01\x1de".as_slice(), "oth!er"),
+        (b"\x12needle\n", "find !needle"),
         (b"\x12needle\x1b", "find !needle"),
         (b"\x12needle\x06", "find n!eedle"),
         (b"\x1bpneedle\r", "find needle!"),
@@ -1826,6 +1827,27 @@ fn keyboard_macros_replay_literal_input_and_query_exit_keys_once() {
             );
         }
     }
+}
+
+#[test]
+fn keyboard_macros_keep_vi_motion_and_replacement_targets() {
+    let terminal =
+        MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"abcb\x1b0QfbrXWE\r".to_vec())]);
+    let mut editor = Editor::new(isolated_config(), terminal, History::new());
+    editor
+        .load_inputrc_str(
+            r#"set editing-mode vi
+set keymap vi-command
+"Q": start-kbd-macro
+"W": end-kbd-macro
+"E": call-last-kbd-macro
+"#,
+        )
+        .unwrap();
+    assert_eq!(
+        editor.read_line(Prompt::new(""), &mut ()).unwrap(),
+        ReadlineResult::Line(b"aXcX".to_vec())
+    );
 }
 
 #[test]

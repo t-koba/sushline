@@ -44,6 +44,8 @@ characters available before the cursor, even if GNU would pad beyond them.
 When recording a keyboard macro, consecutive ASCII self-inserts in one input batch group
 as GNU typeahead (only the first is recorded). Separately delivered keys, quoted input and
 non-ASCII bytes remain distinct so replay cannot truncate a multibyte character.
+Where GNU can omit character-search targets, sushline records them along with vi replacements
+and mark or register names, so replay does not consume the next key as an argument.
 Keyboard replay and inputrc macros share GNU’s 17-level nesting limit. Overflow
 discards the active expansions, not the remaining terminal input.
 

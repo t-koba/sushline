@@ -34,7 +34,8 @@
   and steps through a counted `~` one letter at a time. Counted `r` replaces
   the selected text in one pass without copying the rest of the line.
 - Keyboard macros replay typing, quoted input, pastes and history searches.
-  Counts carry across prompts. Recursive rebinding stops playback without
+  They keep character-search targets, vi replacements and mark or register
+  names. Counts carry across prompts. Recursive rebinding stops playback without
   losing your next key. Inputrc macros can search and accept a match.
 - Negative counts reverse byte motions; overshooting rings once. Screen-line
   motions move one terminal width in characters regardless of count.

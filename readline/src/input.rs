@@ -692,6 +692,7 @@ where
         }
         let count = repeat_count(state.take_numeric_arg());
         state.input.pending_replace = false;
+        state.record_character_argument(first);
         if first == [0x1b] {
             // An ESC used as the replacement is ignored, but GNU still lets
             // it introduce the next key sequence, so a following arrow moves
@@ -1127,6 +1128,7 @@ where
         // Fragmentation-invariant: only the first byte answers the pending
         // mark; trailing bytes are separate input like split reads.
         let (first, rest) = split_first_byte(input.as_slice());
+        state.record_macro_raw_keys(first);
         let outcome = self.handle_pending_vi_mark_single(state, action, first)?;
         if !rest.is_empty() {
             let remainder_outcome = self.handle_key_bytes(state, input.suffix(1), hooks)?;
@@ -1192,6 +1194,7 @@ where
         // Fragmentation-invariant: only the first byte selects the register;
         // trailing bytes are separate input like split reads.
         let (first, rest) = split_first_byte(input.as_slice());
+        state.record_macro_raw_keys(first);
         let outcome = self.handle_pending_vi_register_single(state, first)?;
         if !rest.is_empty() {
             let remainder_outcome = self.handle_key_bytes(state, input.suffix(1), hooks)?;
@@ -1252,6 +1255,7 @@ where
 
         // Fragmentation-invariant: only the first character is the search
         // key; trailing bytes are separate input like split reads.
+        state.record_character_argument(first);
         if let Some(ch) = char_search_key(first) {
             let success = self.apply_char_search(
                 state,

@@ -665,13 +665,8 @@ fn capped_load_matches_unbounded_streaming_import() {
     for fixture in fixtures {
         fs::write(&path, fixture.bytes).unwrap();
         let lines = HistoryLines::new(fs::File::open(&path).unwrap(), fixture.options).unwrap();
-        let (full, leading_full) = if fixture.options.multiline == HistoryMultiline::Joined {
-            let (records, _, leading_unmarked) =
-                read_history_joined(lines, Default::default(), None).unwrap();
-            (records, leading_unmarked)
-        } else {
-            (read_history_per_line_records(lines).unwrap(), false)
-        };
+        let (full, _, leading_full) =
+            collect_records(lines, Default::default(), fixture.options.multiline, None).unwrap();
 
         for &cap in fixture.caps {
             for initial in &initial_histories {
@@ -714,10 +709,10 @@ fn per_line_streaming_read_matches_collected_import() {
     };
 
     let direct = History::read_file_with_options(&path, options).unwrap();
-    let lines = HistoryLines::new(fs::File::open(&path).unwrap(), options).unwrap();
-    let collected = read_history_per_line_records(lines).unwrap();
     let mut expected = History::new();
-    expected.import_records(collected, None);
+    expected
+        .load_file_with_options(&path, None, options)
+        .unwrap();
 
     assert_eq!(direct.len(), expected.len(), "entry count");
     assert_eq!(direct.len(), 5, "fixture entry count");

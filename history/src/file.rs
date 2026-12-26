@@ -18,8 +18,8 @@ mod write;
 
 #[cfg(test)]
 use self::read::{
-    HistoryLines, load_default_file_from_environment, read_default_file_from_environment,
-    read_history_joined, read_history_per_line_records,
+    HistoryLines, collect_records, load_default_file_from_environment,
+    read_default_file_from_environment,
 };
 #[cfg(test)]
 use self::write::{history_tmp_path, unique_tmp_path, write_atomic, write_in_place};

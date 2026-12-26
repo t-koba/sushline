@@ -53,12 +53,12 @@
   the link changes during truncation, protecting the new target from overwrite.
   On Unix and Windows, truncation and append both recheck the locked file
   before writing so a waiting append follows a replacement.
-- Timestamp-enabled imports read the first line only once. Multiline
-  range imports reuse buffers and avoid a second copy of each timestamp.
-  Failed `load_file` reads leave history intact. Reverting an edit after a
-  joined range import no longer makes `append_new_to_file` duplicate a
-  continuation. Unix appends respect the umask for new files and preserve
-  existing permissions.
+- `read_file` and `read_file_range` stream directly into the new history,
+  including multiline entries. Timestamp detection no longer rereads the
+  first line. Failed `load_file` reads leave existing history intact.
+- Reverting an edit after a joined range import no longer makes
+  `append_new_to_file` duplicate a continuation. Unix appends respect
+  the umask for new files and preserve existing permissions.
 - Start a non-incremental history search with `^` to match only the start
   of a line, including in vi `/` and `?` searches and their repeats.
   Ctrl-W kills the last query word, Ctrl-U kills the whole query, and

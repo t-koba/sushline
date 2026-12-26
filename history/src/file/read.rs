@@ -172,15 +172,32 @@ impl History {
         path: impl AsRef<Path>,
         options: HistoryReadOptions,
     ) -> io::Result<Self> {
+        Self::read_selection(path.as_ref(), Selection::default(), options)
+    }
+
+    // A fresh history can receive records as they arrive: an I/O error
+    // discards the entire value. Loads into an existing history stage them.
+    fn read_selection(
+        path: &Path,
+        selection: Selection,
+        options: HistoryReadOptions,
+    ) -> io::Result<Self> {
         let lines = HistoryLines::new(fs::File::open(path)?, options)?;
         let mut history = Self::new();
         history.multiline_entries = i64::from(options.write_timestamps && lines.leading_timestamp);
-        if options.multiline == HistoryMultiline::PerLine {
-            history.import_per_line_file(lines)?;
-        } else {
-            let (records, _, _) = read_history_joined(lines, Selection::default(), None)?;
-            history.import_records(records, None);
-        }
+        let marker = lines.marker;
+        let mut generated = None;
+        scan_records(
+            lines,
+            selection,
+            options.multiline,
+            true,
+            |line, mut stamp| {
+                fill_missing_timestamp_value(&mut stamp, &mut generated, marker);
+                history.push_file_entry(take_record(line), stamp, false);
+            },
+        )?;
+        history.restore_offset(0);
         Ok(history)
     }
 
@@ -247,9 +264,8 @@ impl History {
         to: Option<usize>,
         options: HistoryReadOptions,
     ) -> io::Result<Self> {
-        let mut history = Self::new();
-        history.load_file_range_with_options(path, from, to, None, options)?;
-        Ok(history)
+        let selection = Selection::new(Some((from, to)), options.range_policy);
+        Self::read_selection(path.as_ref(), selection, options)
     }
 
     /// Load the default history file using the existing current-directory
@@ -451,10 +467,10 @@ impl History {
             options.multiline = HistoryMultiline::Joined;
         }
         let retain = effective_retained_limit(max_entries, self.max_entries);
+        let (records, total, first_unmarked) =
+            collect_records(lines, selection, options.multiline, retain)?;
         match options.multiline {
             HistoryMultiline::Joined => {
-                let (records, total, first_unmarked) =
-                    read_history_joined(lines, selection, retain)?;
                 if let Some(cap) = retain {
                     self.import_joined_suffix(records, total, first_unmarked, cap, max_entries);
                 } else {
@@ -462,7 +478,6 @@ impl History {
                 }
             }
             HistoryMultiline::PerLine => {
-                let (records, total) = read_history_per_line_stream(lines, selection, retain)?;
                 if total > records.len() {
                     self.account_omitted_import(
                         self.entries.len(),
@@ -581,18 +596,6 @@ impl History {
         self.enforce_max_len(max_entries);
         self.restore_offset(position);
     }
-
-    fn import_per_line_file(&mut self, lines: HistoryLines) -> io::Result<()> {
-        let position = self.where_history();
-        let marker = lines.marker;
-        let mut generated = None;
-        scan_per_line_records(lines, |line, mut timestamp| {
-            fill_missing_timestamp_value(&mut timestamp, &mut generated, marker);
-            self.push_file_entry(line, timestamp, false);
-        })?;
-        self.restore_offset(position);
-        Ok(())
-    }
 }
 
 /// Physical command-line bounds. An explicit suffix still uses range
@@ -658,37 +661,25 @@ fn fill_missing_timestamp_value(
     }
 }
 
-/// Shared PerLine scan without intermediate blocks: each timestamp record
-/// attaches to the first following nonblank command, blanks are filtered, and
-/// trailing or blank-only timestamps are dropped.
-fn scan_per_line_records(
+/// Stage only the retained suffix until a load has succeeded. Count all
+/// selected entries for event numbering, even with zero retention.
+pub(super) fn collect_records(
     lines: HistoryLines,
-    mut emit: impl FnMut(Vec<u8>, Option<Vec<u8>>),
-) -> io::Result<()> {
-    let mut pending: Option<Vec<u8>> = None;
-    lines.scan(|line| {
-        match line {
-            HistoryLine::Timestamp(timestamp) => {
-                pending = Some(timestamp);
-            }
-            HistoryLine::Command(line) if !line.is_empty() => {
-                emit(std::mem::take(line), pending.take());
-            }
-            HistoryLine::Command(_) => {}
-        }
-        true
-    })
-}
-
-#[cfg(test)]
-pub(super) fn read_history_per_line_records(
-    lines: HistoryLines,
-) -> io::Result<Vec<HistoryFileRecord>> {
+    selection: Selection,
+    multiline: HistoryMultiline,
+    retain: Option<usize>,
+) -> io::Result<(Vec<HistoryFileRecord>, usize, bool)> {
+    let limit = retain.unwrap_or(usize::MAX);
+    let mut suffix = VecDeque::new();
+    let mut total = 0usize;
     let marker = lines.marker;
-    let mut records = Vec::new();
-    scan_per_line_records(lines, |line, timestamp| records.push((line, timestamp)))?;
+    let first_unmarked = scan_records(lines, selection, multiline, limit != 0, |line, stamp| {
+        total = total.saturating_add(1);
+        retain_history_suffix(&mut suffix, line, stamp, limit);
+    })?;
+    let mut records = Vec::from(suffix);
     fill_missing_timestamps(&mut records, marker);
-    Ok(records)
+    Ok((records, total, first_unmarked))
 }
 
 enum HistoryLine<'a> {
@@ -776,6 +767,14 @@ fn buffer_fits(capacity: usize, len: usize) -> bool {
     capacity <= len.saturating_mul(4).max(1024)
 }
 
+fn take_record(line: &mut Vec<u8>) -> Vec<u8> {
+    let mut entry = std::mem::take(line);
+    if !buffer_fits(entry.capacity(), entry.len()) {
+        entry.shrink_to_fit();
+    }
+    entry
+}
+
 // Recycle buffers only while they fit the incoming record; otherwise shrink
 // the stored entry and drop the oversized scratch so a shrunken tail cannot
 // retain megabytes in either place.
@@ -789,10 +788,7 @@ fn retain_history_suffix(
         return;
     }
     let new_len = line.len();
-    let mut entry = std::mem::take(line);
-    if !buffer_fits(entry.capacity(), new_len) {
-        entry.shrink_to_fit();
-    }
+    let entry = take_record(line);
     if suffix.len() == limit
         && let Some((evicted, _)) = suffix.pop_front()
         && buffer_fits(evicted.capacity(), new_len)
@@ -816,41 +812,58 @@ struct JoinedBlock {
     pending_blanks: usize,
 }
 
-/// Count all selected groups even when retaining only a suffix. Report
-/// whether the first group continues a resident entry (no leading stamp).
-pub(super) fn read_history_joined(
+/// Emit selected records and report whether the first joined group is a
+/// continuation (no leading stamp). The receiver can recycle the buffer.
+fn scan_records(
     lines: HistoryLines,
     selection: Selection,
-    retain: Option<usize>,
-) -> io::Result<(Vec<HistoryFileRecord>, usize, bool)> {
-    let limit = retain.unwrap_or(usize::MAX);
-    let mut suffix = VecDeque::new();
-    let mut total = 0usize;
+    multiline: HistoryMultiline,
+    keep_bytes: bool,
+    mut emit: impl FnMut(&mut Vec<u8>, Option<Vec<u8>>),
+) -> io::Result<bool> {
+    if multiline == HistoryMultiline::PerLine {
+        let mut commands = 0usize;
+        let mut current_timestamp = None;
+        lines.scan(|line| match line {
+            HistoryLine::Timestamp(timestamp) => {
+                current_timestamp = Some(timestamp);
+                !(selection.stop_at_start && commands == selection.from)
+            }
+            HistoryLine::Command(line) => {
+                if !line.is_empty() {
+                    // The first nonblank command consumes the stamp even before FROM.
+                    let attached = current_timestamp.take();
+                    if commands >= selection.from {
+                        emit(line, attached);
+                    }
+                }
+                commands = commands.saturating_add(1);
+                selection.includes_more(commands)
+            }
+        })?;
+        return Ok(false);
+    }
     let mut first_unmarked = false;
     let mut block = JoinedBlock::default();
     let mut commands = 0usize;
-    let marker = lines.marker;
     let single = selection.end.is_some_and(|end| end - selection.from == 1);
     let mut flush = |block: &mut JoinedBlock| {
         // A one-position range selecting a timestamped blank emits one
         // empty entry without the stamp, not a plain continuation.
         if block.started || (single && block.pending_blanks != 0) {
-            if total == 0 {
-                first_unmarked = block.timestamp.is_none();
-            }
-            total = total.saturating_add(1);
+            first_unmarked |= block.timestamp.is_none();
             let stamp = block
                 .timestamp
                 .take()
                 .filter(|_| block.started && !block.skipped);
-            retain_history_suffix(&mut suffix, &mut block.bytes, stamp, limit);
+            emit(&mut block.bytes, stamp);
         }
     };
     lines.scan(|line| match line {
         HistoryLine::Timestamp(timestamp) => {
             flush(&mut block);
             block = JoinedBlock {
-                timestamp: Some(if limit == 0 { Vec::new() } else { timestamp }),
+                timestamp: Some(if keep_bytes { timestamp } else { Vec::new() }),
                 bytes: std::mem::take(&mut block.bytes),
                 ..Default::default()
             };
@@ -867,7 +880,7 @@ pub(super) fn read_history_joined(
                 // Full reads keep trailing blanks too. Both skip leading ones.
                 block.pending_blanks = block.pending_blanks.saturating_add(1);
             } else {
-                if limit != 0 {
+                if keep_bytes {
                     if block.started {
                         block.bytes.resize(
                             block.bytes.len().saturating_add(block.pending_blanks),
@@ -889,45 +902,5 @@ pub(super) fn read_history_joined(
         }
     })?;
     flush(&mut block);
-    let mut records = Vec::from(suffix);
-    fill_missing_timestamps(&mut records, marker);
-    Ok((records, total, first_unmarked))
-}
-
-fn read_history_per_line_stream(
-    lines: HistoryLines,
-    selection: Selection,
-    retain: Option<usize>,
-) -> io::Result<(Vec<HistoryFileRecord>, usize)> {
-    let mut suffix = VecDeque::new();
-    let mut total = 0usize;
-    let mut commands = 0usize;
-    let mut current_timestamp = None;
-    let marker = lines.marker;
-    lines.scan(|line| match line {
-        HistoryLine::Timestamp(timestamp) => {
-            current_timestamp = Some(timestamp);
-            !(selection.stop_at_start && commands == selection.from)
-        }
-        HistoryLine::Command(line) => {
-            if !line.is_empty() {
-                // The first nonblank command consumes the stamp even before FROM.
-                let attached = current_timestamp.take();
-                if commands >= selection.from {
-                    total = total.saturating_add(1);
-                    retain_history_suffix(
-                        &mut suffix,
-                        line,
-                        attached,
-                        retain.unwrap_or(usize::MAX),
-                    );
-                }
-            }
-            commands = commands.saturating_add(1);
-            selection.includes_more(commands)
-        }
-    })?;
-    let mut records = Vec::from(suffix);
-    fill_missing_timestamps(&mut records, marker);
-    Ok((records, total))
+    Ok(first_unmarked)
 }

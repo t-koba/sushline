@@ -1,5 +1,4 @@
 use memchr::memmem;
-use std::borrow::Cow;
 
 use super::{HistoryBackend, HistoryEntry};
 
@@ -192,10 +191,10 @@ impl HistoryModifierStatus {
 
     /// Append one event and report whether the next byte starts a word.
     /// Path modifiers only narrow the selected slice; only a substitution
-    /// needs a new source. A missing source denotes the `!#` output prefix.
+    /// needs a new source.
     fn finish_event(
         &mut self,
-        mut source: Option<Cow<'_, [u8]>>,
+        mut source: EventSource<'_>,
         next: &mut usize,
         input: &[u8],
         state: &mut HistoryExpansionState,
@@ -205,7 +204,8 @@ impl HistoryModifierStatus {
         self.global_substitution = false;
         self.each_word_substitution = false;
         let mut quote = None;
-        let mut span = 0..source.as_deref().unwrap_or(out).len();
+        let matched = state.last_matched_word.as_deref().unwrap_or_default();
+        let mut span = 0..source.bytes(out, matched).len();
         while input.get(*next) == Some(&b':') {
             let mut idx = *next + 1;
             // GNU accepts a `g`, `G` or `a` prefix before every modifier that acts
@@ -231,7 +231,7 @@ impl HistoryModifierStatus {
                 break;
             };
             *next = idx + 1;
-            let value = &source.as_deref().unwrap_or(out)[span.clone()];
+            let value = &source.bytes(out, matched)[span.clone()];
             match kind {
                 b'h' | b't' | b'r' | b'e' => {
                     let separator = if matches!(kind, b'h' | b't') {
@@ -268,7 +268,7 @@ impl HistoryModifierStatus {
                         .ok_or(HistoryExpansionError::SubstitutionFailed)?;
                     let modified = self.substitute(value, pair, policy)?;
                     span = 0..modified.len();
-                    source = Some(Cow::Owned(modified));
+                    source = EventSource::Selected(modified);
                 }
                 ch => {
                     return Err(HistoryExpansionError::UnrecognizedHistoryModifier(
@@ -279,12 +279,12 @@ impl HistoryModifierStatus {
         }
         let start = out.len();
         if let Some(mode) = quote {
-            let value = &source.as_deref().unwrap_or(out)[span];
+            let value = &source.bytes(out, matched)[span];
             out.extend_from_slice(&quote_history(value, mode));
-        } else if let Some(value) = source {
-            out.extend_from_slice(&value[span]);
-        } else {
+        } else if matches!(source, EventSource::Prefix) {
             out.extend_from_within(span);
+        } else {
+            out.extend_from_slice(&source.bytes(&[], matched)[span]);
         }
         Ok(out[start..]
             .last()
@@ -313,10 +313,6 @@ pub struct HistoryExpansionState {
     last_substitution: Option<HistorySubstitution>,
     last_search: Option<Vec<u8>>,
     last_matched_word: Option<Vec<u8>>,
-    // The short-form events (`!$`, `!*`, `!^`, `!%`) select their word in
-    // the parser. This event-local marker tells the expansion loop not to
-    // apply a second colonless designator to that same event.
-    word_specifier_consumed: bool,
 }
 
 impl HistoryExpansionState {
@@ -436,7 +432,7 @@ pub fn expand_history_with_status_with_state(
         did_expand = true;
         let mut next = next_after_fields;
         at_word_start = modifier_status.finish_event(
-            Some(Cow::Owned(substituted)),
+            EventSource::Selected(substituted),
             &mut next,
             line,
             state,
@@ -476,29 +472,22 @@ pub fn expand_history_with_status_with_state(
         // GNU `!#` expands to the current output prefix and passes its
         // suffix through the same word-designator/modifier handling as
         // other events; without a suffix it re-emits the prefix unchanged.
-        let (mut event, mut next, matched_word) = if line.get(idx + 1) == Some(&b'#') {
-            state.word_specifier_consumed = false;
-            (None, idx + 2, None)
+        let (mut event, mut next) = if line.get(idx + 1) == Some(&b'#') {
+            (EventSource::Prefix, idx + 2)
+        } else if let Some(parsed) =
+            parse_history_event(line, idx + 1, history, histchars, policy, state, quote)?
+        {
+            parsed
         } else {
-            let Some(parsed_event) =
-                parse_history_event(line, idx + 1, history, histchars, policy, state, quote)?
-            else {
-                out.push(byte);
-                idx += 1;
-                continue;
-            };
-            (
-                Some(parsed_event.line),
-                parsed_event.next_index,
-                parsed_event.matched_word,
-            )
+            out.push(byte);
+            idx += 1;
+            continue;
         };
-        let word_specifier_consumed = state.word_specifier_consumed;
         did_expand = true;
         // An empty colon designator leaves the colon for the modifier chain.
         let (start, end) = if line.get(next) == Some(&b':') {
             (next + 1, word_designator_end(line, next + 1))
-        } else if !word_specifier_consumed {
+        } else if matches!(event, EventSource::Stored(_) | EventSource::Prefix) {
             let end = match line.get(next) {
                 Some(b'^' | b'$' | b'*' | b'%') => next + 1,
                 Some(b'-') => read_number_end(line, next),
@@ -510,13 +499,13 @@ pub fn expand_history_with_status_with_state(
         };
         if start < end {
             let spec = &line[start..end];
-            event = Some(Cow::Owned(if spec == b"%" {
-                matched_word
-                    .or_else(|| state.last_matched_word.clone())
-                    .unwrap_or_default()
+            event = if spec == b"%" {
+                EventSource::Matched
             } else {
-                select_history_words(event.as_deref().unwrap_or(&out), spec, policy)?
-            }));
+                let text =
+                    event.bytes(&out, state.last_matched_word.as_deref().unwrap_or_default());
+                EventSource::Selected(select_history_words(text, spec, policy)?)
+            };
             next = end;
         }
         at_word_start =
@@ -587,7 +576,7 @@ pub fn get_history_event(
             .is_some_and(|byte| Some(*byte) == ascii_marker(histchars.expansion)),
     );
     let mut scratch = HistoryExpansionState::new();
-    parse_history_event(
+    let Some((source, next_index)) = parse_history_event(
         line,
         start,
         history,
@@ -595,14 +584,22 @@ pub fn get_history_event(
         policy,
         &mut scratch,
         policy.quote_state,
-    )
-    .map(|parsed| {
-        parsed.map(|event| HistoryEvent {
-            line: event.line.into_owned(),
-            next_index: event.next_index,
-            matched_word: event.matched_word,
-        })
-    })
+    )?
+    else {
+        return Ok(None);
+    };
+    let (line, matched_word) = match source {
+        EventSource::Stored(value) => (value.to_vec(), scratch.last_matched_word),
+        EventSource::Selected(value) => (value, None),
+        // This one-shot API starts without any previous search.
+        EventSource::Matched => (Vec::new(), Some(Vec::new())),
+        EventSource::Prefix => unreachable!("!# is handled by the expansion loop"),
+    };
+    Ok(Some(HistoryEvent {
+        line,
+        next_index,
+        matched_word,
+    }))
 }
 
 fn newest_entry(history: &dyn HistoryBackend) -> Option<&HistoryEntry> {
@@ -628,19 +625,23 @@ fn event_not_found(designator: impl std::fmt::Display) -> HistoryExpansionError 
     HistoryExpansionError::EventNotFound(format!("!{designator}"))
 }
 
-/// Borrow stored lines until any word designator has narrowed the selection.
-struct ParsedEvent<'a> {
-    line: Cow<'a, [u8]>,
-    next_index: usize,
-    matched_word: Option<Vec<u8>>,
+/// Only a whole event (stored line or `!#`) accepts a colonless selector.
+/// Short forms already selected their words, independently of session state.
+enum EventSource<'a> {
+    Stored(&'a [u8]),
+    Prefix,
+    Selected(Vec<u8>),
+    Matched,
 }
 
-/// An expanded event with no matched word, ending at `next_index`.
-fn expanded_event<'a>(line: impl Into<Cow<'a, [u8]>>, next_index: usize) -> ParsedEvent<'a> {
-    ParsedEvent {
-        line: line.into(),
-        next_index,
-        matched_word: None,
+impl EventSource<'_> {
+    fn bytes<'a>(&'a self, prefix: &'a [u8], matched: &'a [u8]) -> &'a [u8] {
+        match self {
+            Self::Stored(line) => line,
+            Self::Prefix => prefix,
+            Self::Selected(words) => words,
+            Self::Matched => matched,
+        }
     }
 }
 
@@ -652,8 +653,7 @@ fn parse_history_event<'a>(
     policy: &HistoryExpansionPolicy,
     state: &mut HistoryExpansionState,
     active_quote: Option<u8>,
-) -> Result<Option<ParsedEvent<'a>>, HistoryExpansionError> {
-    state.word_specifier_consumed = false;
+) -> Result<Option<(EventSource<'a>, usize)>, HistoryExpansionError> {
     let expansion = ascii_marker(histchars.expansion);
     let Some(first) = line.get(idx).copied() else {
         return Ok(None);
@@ -666,24 +666,17 @@ fn parse_history_event<'a>(
                 idx += 1;
             }
             let entry = newest_entry(history).ok_or_else(|| event_not_found('!'))?;
-            Ok(Some(expanded_event(entry.line_bytes.as_slice(), idx)))
+            Ok(Some((EventSource::Stored(&entry.line_bytes), idx)))
         }
         b'%' => {
-            state.word_specifier_consumed = true;
             if history.is_empty() {
                 return Err(event_not_found('%'));
             }
-            let matched_word = state.last_matched_word.clone().unwrap_or_default();
-            Ok(Some(ParsedEvent {
-                line: Cow::Owned(matched_word.clone()),
-                next_index: idx + 1,
-                matched_word: Some(matched_word),
-            }))
+            Ok(Some((EventSource::Matched, idx + 1)))
         }
         kind @ (b'*' | b'$' | b'^') => {
-            state.word_specifier_consumed = true;
             let (selected, next) = newest_event_words(kind, line, idx, history, policy)?;
-            Ok(Some(expanded_event(selected, next)))
+            Ok(Some((EventSource::Selected(selected), next)))
         }
         b'-' | b'0'..=b'9' => {
             let start = idx;
@@ -707,7 +700,7 @@ fn parse_history_event<'a>(
             let event = entry
                 .map(|entry| entry.line_bytes.as_slice())
                 .ok_or_else(|| event_not_found(spec_text.as_ref()))?;
-            Ok(Some(expanded_event(event, idx)))
+            Ok(Some((EventSource::Stored(event), idx)))
         }
         b'?' => {
             idx += 1;
@@ -717,36 +710,31 @@ fn parse_history_event<'a>(
             // word-designator or modifier split follows. A newline ends it
             // like `?`, but only `?` is consumed.
             idx = scan_until(line, idx, |byte| matches!(byte, b'?' | b'\n'));
-            let mut needle = line[start..idx].to_vec();
+            let query = &line[start..idx];
             if line.get(idx) == Some(&b'?') {
                 idx += 1;
             }
-            if needle.is_empty() {
-                needle = state.last_search.clone().unwrap_or_default();
-            }
-            // Fail closed when no prior search seeds an empty needle; an
-            // empty needle must not match-any like a fresh `find` would.
-            if needle.is_empty() {
-                return Err(event_not_found("??"));
-            }
+            let needle = if query.is_empty() {
+                state
+                    .last_search
+                    .as_deref()
+                    .ok_or_else(|| event_not_found("??"))?
+            } else {
+                query
+            };
             // `%` selects the word containing the start of the last occurrence,
             // including when the search spans several words.
-            let finder = memmem::FinderRev::new(&needle);
+            let finder = memmem::FinderRev::new(needle);
             let (entry, offset) = newest_first(history)
                 .find_map(|entry| Some((entry, finder.rfind(&entry.line_bytes)?)))
-                .ok_or_else(|| {
-                    event_not_found(format!("?{}?", String::from_utf8_lossy(&needle)))
-                })?;
-            let matched_word = command_word_spans(&entry.line_bytes, policy)
+                .ok_or_else(|| event_not_found(format!("?{}?", String::from_utf8_lossy(needle))))?;
+            if !query.is_empty() {
+                state.last_search = Some(query.to_vec());
+            }
+            state.last_matched_word = command_word_spans(&entry.line_bytes, policy)
                 .find(|&(start, end)| start <= offset && offset < end)
                 .map(|(start, end)| entry.line_bytes[start..end].to_vec());
-            state.last_search = Some(needle);
-            state.last_matched_word = matched_word.clone();
-            Ok(Some(ParsedEvent {
-                line: Cow::Borrowed(&entry.line_bytes),
-                next_index: idx,
-                matched_word,
-            }))
+            Ok(Some((EventSource::Stored(&entry.line_bytes), idx)))
         }
         _ => {
             // GNU scans the prefix until a delimiter rather than accepting
@@ -765,7 +753,7 @@ fn parse_history_event<'a>(
             let entry = newest_first(history)
                 .find(|entry| entry.line_bytes.starts_with(prefix))
                 .ok_or_else(|| event_not_found(String::from_utf8_lossy(prefix)))?;
-            Ok(Some(expanded_event(entry.line_bytes.as_slice(), idx)))
+            Ok(Some((EventSource::Stored(&entry.line_bytes), idx)))
         }
     }
 }

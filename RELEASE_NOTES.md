@@ -98,12 +98,11 @@
 
 Redisplay and horizontal scrolling use less temporary memory. Large pastes,
 counted edits, word motions, transpositions and bracket searches avoid repeated
-work. History expansion and argument extraction no longer build a table of
-all words to select a range. Numeric ranges stop at the requested endpoint.
-Chained path modifiers and field quoting avoid per-step and per-word copies.
-Ending a search no longer copies the saved undo stack,
-and new reads reuse previous queries without copying their text.
-Repeated case-insensitive history searches avoid redundant scans.
+work. History expansion streams word ranges, stops at numeric endpoints,
+and reuses the search text for `!??` and matched word for `!%`. Path modifiers
+and field quoting avoid per-step and per-word copies. Ending a search no longer
+copies the saved undo stack. New reads reuse previous queries, and repeated
+case-insensitive searches avoid redundant scans.
 Completion handles long shared prefixes faster and uses less
 memory when matching filenames, users, hosts and glob patterns, completing quoted words,
 editing mid-word, removing duplicates, listing or exporting matches and

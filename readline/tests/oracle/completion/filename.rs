@@ -1036,13 +1036,11 @@ fn completion_ignore_case_matches_utf8_case_pairs_only_in_utf8_locale() {
 }
 
 #[test]
-fn completion_ignore_case_matches_held_out_kelvin_byte_offsets_and_rejects_non_casefolds() {
+fn completion_ignore_case_compares_whole_characters_instead_of_shared_byte_offsets() {
     if !c_utf8_locale_available() {
         return;
     }
 
-    // Runtime-only Bash 5.3 PTY observations. The kzz/kzze results exercise
-    // the candidate-byte-width offset rule; kzzz and final-sigma are negatives.
     let dir = tempfile::tempdir().expect("tempdir");
     fs::write(dir.path().join("Kelvin"), "").expect("write Kelvin fixture");
     fs::write(dir.path().join("Σigma"), "").expect("write sigma fixture");
@@ -1050,13 +1048,13 @@ fn completion_ignore_case_matches_held_out_kelvin_byte_offsets_and_rejects_non_c
     let inputrc = "set completion-ignore-case on";
     let locale_env = [("LC_ALL", "C.UTF-8")];
 
-    for (prefix, expected) in [
-        ("kzz", format!("{}/Kelvin ", dir.path().display())),
-        ("kzze", format!("{}/Kelvin ", dir.path().display())),
-        ("kzzz", format!("{}/kzzz", dir.path().display())),
-        ("i", format!("{}/i", dir.path().display())),
-        ("in", format!("{}/İndex ", dir.path().display())),
-        ("ς", format!("{}/ς", dir.path().display())),
+    // Bash advances both inputs by the candidate width. Keep its observed
+    // result separate where this skips input or misses a whole character.
+    for (prefix, gnu, expected) in [
+        ("kzz", "Kelvin ", "kzz"),
+        ("i", "i", "İndex "),
+        ("in", "İndex ", "İndex "),
+        ("ς", "ς", "ς"),
     ] {
         let typed = format!("{}/{prefix}\t\r", dir.path().display());
         let bash =
@@ -1065,12 +1063,12 @@ fn completion_ignore_case_matches_held_out_kelvin_byte_offsets_and_rejects_non_c
             run_sushline_harness_with_inputrc_and_env(typed.as_bytes(), inputrc, &locale_env);
         assert_eq!(
             accepted_line(&bash),
-            Some(expected.clone()),
+            Some(format!("{}/{gnu}", dir.path().display())),
             "prefix={prefix:?}\n{bash}"
         );
         assert_eq!(
             accepted_line(&sushline),
-            Some(expected),
+            Some(format!("{}/{expected}", dir.path().display())),
             "prefix={prefix:?}\n{sushline}"
         );
     }

@@ -1,107 +1,75 @@
 use super::{FilenameOptions, LocaleLowercase};
 
-pub(in crate::completion) fn filename_candidate_prefix_len(
-    candidate: &[u8],
-    prefix: &[u8],
-    opts: &FilenameOptions,
-) -> Option<usize> {
-    let locale_lowercase = if opts.ignore_case && opts.utf8_locale {
-        opts.lc_ctype.as_deref().and_then(LocaleLowercase::new)
-    } else {
-        None
-    };
-    completion_prefix_len_bytes(candidate, prefix, opts, locale_lowercase.as_ref())
+impl FilenameOptions {
+    pub(super) fn lowercase_locale(&self) -> Option<LocaleLowercase> {
+        if self.ignore_case && self.utf8_locale {
+            self.lc_ctype.as_deref().and_then(LocaleLowercase::new)
+        } else {
+            None
+        }
+    }
+
+    /// A folded match alone cannot justify skipping bytes after point.
+    pub(in crate::completion) fn folded_prefix_only(
+        &self,
+        candidate: &[u8],
+        prefix: &[u8],
+    ) -> bool {
+        !candidate.starts_with(prefix)
+            && self.matches_folded_prefix(candidate, prefix, self.lowercase_locale().as_ref())
+    }
+
+    pub(super) fn matches_folded_prefix(
+        &self,
+        candidate: &[u8],
+        prefix: &[u8],
+        locale: Option<&LocaleLowercase>,
+    ) -> bool {
+        if !self.ignore_case {
+            return false;
+        }
+        if let Some(locale) = locale {
+            return completion_prefix_matches_utf8(candidate, prefix, self.map_case, |ch| {
+                locale.lowercase(ch)
+            });
+        }
+        candidate.len() >= prefix.len()
+            && candidate
+                .iter()
+                .zip(prefix)
+                .all(|(&a, &b)| completion_byte_eq(a, b, self.map_case))
+    }
 }
 
-pub(super) fn completion_prefix_matches_bytes(
-    candidate: &[u8],
-    prefix: &[u8],
-    opts: &FilenameOptions,
-    locale_lowercase: Option<&LocaleLowercase>,
-) -> bool {
-    completion_prefix_len_bytes(candidate, prefix, opts, locale_lowercase).is_some()
-}
-
-fn completion_prefix_len_bytes(
-    candidate: &[u8],
-    prefix: &[u8],
-    opts: &FilenameOptions,
-    locale_lowercase: Option<&LocaleLowercase>,
-) -> Option<usize> {
-    if candidate.starts_with(prefix) {
-        return Some(prefix.len());
-    }
-    if !opts.ignore_case || candidate.len() < prefix.len() {
-        return None;
-    }
-    if let Some(locale_lowercase) = locale_lowercase {
-        return completion_prefix_len_utf8(candidate, prefix, opts.map_case, |character| {
-            locale_lowercase.lowercase(character)
-        });
-    }
-    candidate
-        .iter()
-        .zip(prefix.iter())
-        .all(|(candidate, prefix)| completion_byte_eq(*candidate, *prefix, opts.map_case))
-        .then_some(prefix.len())
-}
-
-#[cfg(test)]
 fn completion_prefix_matches_utf8(
-    candidate: &[u8],
-    prefix: &[u8],
+    mut candidate: &[u8],
+    mut prefix: &[u8],
     map_case: bool,
-    lowercase: impl FnMut(char) -> char,
+    lowercase: impl Fn(char) -> char,
 ) -> bool {
-    completion_prefix_len_utf8(candidate, prefix, map_case, lowercase).is_some()
-}
-
-fn completion_prefix_len_utf8(
-    candidate: &[u8],
-    prefix: &[u8],
-    map_case: bool,
-    mut lowercase: impl FnMut(char) -> char,
-) -> Option<usize> {
-    let mut offset = 0;
-    while offset < prefix.len() {
-        match (
-            decode_utf8_scalar(candidate, offset),
-            decode_utf8_scalar(prefix, offset),
-        ) {
-            (Some((candidate_char, candidate_width)), Some((prefix_char, _))) => {
-                let candidate_char = map_completion_case_char(candidate_char, map_case);
-                let prefix_char = map_completion_case_char(prefix_char, map_case);
-                if lowercase(candidate_char) != lowercase(prefix_char) {
-                    return None;
+    let fold = |ch| lowercase(map_completion_case_char(ch, map_case));
+    while !prefix.is_empty() {
+        match (split_unit(candidate, true), split_unit(prefix, true)) {
+            (Some((a, left)), Some((b, right))) => {
+                if fold(a) != fold(b) {
+                    return false;
                 }
-                offset += candidate_width;
+                candidate = left;
+                prefix = right;
             }
             _ => {
-                if !completion_byte_eq(candidate[offset], prefix[offset], map_case) {
-                    return None;
+                let Some((&byte, rest)) = candidate.split_first() else {
+                    return false;
+                };
+                if !completion_byte_eq(byte, prefix[0], map_case) {
+                    return false;
                 }
-                offset += 1;
+                candidate = rest;
+                prefix = &prefix[1..];
             }
         }
     }
-    (offset == prefix.len()).then_some(offset)
-}
-
-fn decode_utf8_scalar(bytes: &[u8], offset: usize) -> Option<(char, usize)> {
-    let first = *bytes.get(offset)?;
-    let width = match first {
-        0x00..=0x7f => 1,
-        0xc2..=0xdf => 2,
-        0xe0..=0xef => 3,
-        0xf0..=0xf4 => 4,
-        _ => return None,
-    };
-    let end = offset.checked_add(width)?;
-    let scalar = std::str::from_utf8(bytes.get(offset..end)?)
-        .ok()?
-        .chars()
-        .next()?;
-    Some((scalar, width))
+    true
 }
 
 fn map_completion_case_char(character: char, map_case: bool) -> char {
@@ -162,7 +130,16 @@ fn split_unit(bytes: &[u8], utf8: bool) -> Option<(char, &[u8])> {
     if !utf8 || first.is_ascii() {
         return Some((char::from(first), rest));
     }
-    let (ch, width) = decode_utf8_scalar(bytes, 0)?;
+    let width = match first {
+        0xc2..=0xdf => 2,
+        0xe0..=0xef => 3,
+        0xf0..=0xf4 => 4,
+        _ => return None,
+    };
+    let ch = std::str::from_utf8(bytes.get(..width)?)
+        .ok()?
+        .chars()
+        .next()?;
     Some((ch, &bytes[width..]))
 }
 
@@ -268,25 +245,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn utf8_prefix_comparison_advances_by_candidate_byte_width() {
-        let lowercase = |character: char| character.to_lowercase().next().unwrap_or(character);
+    fn folded_prefix_compares_scalars_even_when_the_candidate_is_shorter() {
+        let lowercase = |ch: char| ch.to_lowercase().next().unwrap();
         assert!(completion_prefix_matches_utf8(
-            "Kelvin".as_bytes(),
-            b"kzz",
+            b"ke",
+            "Ke".as_bytes(),
             false,
-            lowercase,
-        ));
-        assert!(completion_prefix_matches_utf8(
-            "Kelvin".as_bytes(),
-            b"kzze",
-            false,
-            lowercase,
+            lowercase
         ));
         assert!(!completion_prefix_matches_utf8(
-            "Kelvin".as_bytes(),
-            b"kzzz",
+            b"k",
+            "Ke".as_bytes(),
             false,
-            lowercase,
+            lowercase
         ));
     }
 
@@ -312,26 +283,8 @@ mod tests {
         assert_eq!(locale.lowercase('Σ'), 'σ');
         assert_eq!(locale.lowercase('ς'), 'ς');
         assert!(!completion_prefix_matches_utf8(
-            "İndex".as_bytes(),
-            b"i",
-            false,
-            |character| locale.lowercase(character),
-        ));
-        assert!(completion_prefix_matches_utf8(
-            "İndex".as_bytes(),
-            b"in",
-            false,
-            |character| locale.lowercase(character),
-        ));
-        assert!(!completion_prefix_matches_utf8(
             "Σigma".as_bytes(),
             "ς".as_bytes(),
-            false,
-            |character| locale.lowercase(character),
-        ));
-        assert!(completion_prefix_matches_utf8(
-            "Kelvin".as_bytes(),
-            b"kzz",
             false,
             |character| locale.lowercase(character),
         ));

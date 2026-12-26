@@ -60,6 +60,11 @@ classification: a display-directory rewrite changes only the prefix, while a rew
 from its visible spelling by default unless an explicit file kind or stat-path override applies.
 `export-completions` returns candidate records with a byte range for host interfaces.
 
+In UTF-8 locales, `completion-ignore-case` compares each filename character with
+one typed character, even when their byte lengths differ. GNU can skip typed
+bytes in this case: in C.UTF-8 it matches `kzz` to `Kelvin`, while sushline
+rejects that match and accepts `ke`.
+
 Built-in filename completion supports directory marking, visible file-kind suffixes, and configured
 `LS_COLORS` styles. Directory insertion and listing use separate policy for symlinks to directories; file-kind
 annotations let providers supply portable metadata without requiring a matching host path. Filesystem-derived

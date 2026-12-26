@@ -1,4 +1,3 @@
-use crate::completion::filename::filename_candidate_prefix_len;
 use crate::completion::insert::{
     CandidateSelection, CompletionReplacement, extend_with_trailing_char, has_ansi_c_closer,
     is_custom_ansi_c_quote, leave_quoted_filename_suffix_open, preserve_quoted_filename_closer,
@@ -128,33 +127,26 @@ where
         let quoted_filename_completion = context.edit.quote.is_some()
             && response.options.filenames
             && response.options.quote_filename();
+        let filename_options = self.filename_options();
         let completion_suffix_overlap = if skip_completed_text
             && quoted_filename_completion
             && next_index > 0
             && context.previous_match_index.is_none()
         {
             let candidate = response.candidates[next_index - 1].replacement_bytes();
-            let candidate_prefix_len = filename_candidate_prefix_len(
-                candidate,
-                &context.edit.word_bytes,
-                &self.filename_options(),
-            );
-            // Do not skip right-side bytes when only a case-insensitive prefix match exists.
-            let candidate_suffix = match candidate_prefix_len {
-                Some(prefix_len)
-                    if candidate.get(..prefix_len) == Some(context.edit.word_bytes.as_slice()) =>
-                {
-                    candidate.get(prefix_len..).unwrap_or_default()
-                }
-                Some(_) => &[],
-                None => candidate,
-            };
-            completion_suffix_overlap_len(candidate_suffix, suffix)
+            let word = context.edit.word_bytes.as_slice();
+            if filename_options.folded_prefix_only(candidate, word) {
+                0
+            } else {
+                completion_suffix_overlap_len(
+                    candidate.strip_prefix(word).unwrap_or(candidate),
+                    suffix,
+                )
+            }
         } else {
             0
         };
         let next_byte = suffix.get(completion_suffix_overlap).copied();
-        let filename_options = self.filename_options();
         let expand_tilde = self.variables.is_on("expand-tilde");
         let (replacement_tuple, menu_edited) =
             self.completion_hook(state, hooks, |hooks, editor| {

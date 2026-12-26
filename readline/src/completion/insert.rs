@@ -1,8 +1,5 @@
 use crate::completion::display::response_common_prefix_bytes;
-use crate::completion::filename::{
-    FilenameOptions, filename_candidate_prefix_len, filename_directory_completion,
-    is_named_user_tilde_path,
-};
+use crate::completion::filename::{filename_directory_completion, is_named_user_tilde_path};
 use crate::completion::quoting::*;
 use crate::completion::{
     CompletionAction, CompletionCandidate, CompletionOptions, CompletionResponse, CompletionType,
@@ -254,15 +251,8 @@ where
             let filename_options = self.filename_options();
             let filename_case_insensitive_prefix_only_match = skip_completed_text
                 && quoted_filenames
-                && filename_candidate_prefix_len(
-                    candidate.replacement_bytes(),
-                    edit.matching_word(),
-                    &filename_options,
-                )
-                .is_some()
-                && !candidate
-                    .replacement_bytes()
-                    .starts_with(edit.matching_word());
+                && filename_options
+                    .folded_prefix_only(candidate.replacement_bytes(), edit.matching_word());
             let next_byte = suffix.first().copied();
             let (replacement_data, edited) =
                 self.completion_hook(state, hooks, |hooks, editor| {
@@ -419,7 +409,6 @@ where
                             raw_suffix,
                             edit.quote,
                             shell_escaped_regular_filename,
-                            &self.filename_options(),
                         );
                     } else {
                         let overlap = completed_suffix_overlap_len(&replacement_bytes, suffix);
@@ -917,12 +906,10 @@ fn skipped_filename_prefix_overlap(
     raw_suffix: &[u8],
     quote: Option<char>,
     shell_escaped_regular_filename: bool,
-    filename_options: &FilenameOptions,
 ) -> usize {
-    filename_candidate_prefix_len(common_prefix, matching_word, filename_options)
-        .filter(|prefix_len| common_prefix.get(..*prefix_len) == Some(matching_word))
-        .map(|prefix_len| {
-            let completion_suffix = common_prefix.get(prefix_len..).unwrap_or_default();
+    common_prefix
+        .strip_prefix(matching_word)
+        .map(|completion_suffix| {
             let overlap = completion_suffix_overlap_len(completion_suffix, suffix);
             if shell_escaped_regular_filename {
                 // Match shell-decoded bytes but consume the encoded buffer length.

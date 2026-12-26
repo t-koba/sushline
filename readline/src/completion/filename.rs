@@ -30,8 +30,6 @@ use color::{
 #[cfg(test)]
 use ls_colors::ls_color_spec_is_valid;
 pub(super) use ls_colors::{LsColorSpec, ls_color_value_decode};
-use matching::completion_prefix_matches_bytes;
-pub(super) use matching::filename_candidate_prefix_len;
 #[cfg(test)]
 pub(crate) use matching::glob_match_bytes;
 pub(crate) use matching::{glob_match, glob_match_filename_bytes};
@@ -370,11 +368,7 @@ where
         let has_display_dir = !display_dir.is_empty() || !output_dir.is_empty();
         let preserve_metadata =
             rewritten_lookup || lookup_directory != dir_bytes || output_dir != display_dir;
-        let locale_lowercase = if opts.ignore_case && opts.utf8_locale {
-            opts.lc_ctype.as_deref().and_then(LocaleLowercase::new)
-        } else {
-            None
-        };
+        let locale_lowercase = opts.lowercase_locale();
         let Ok(entries) = fs::read_dir(dir) else {
             return Ok(Some(filenames_response(Vec::new())));
         };
@@ -404,12 +398,8 @@ where
                         && !opts.match_hidden_files
                         && prefix.first() != Some(&b'.'))
                         || (prefix.is_empty() && matches!(name, b"." | b".."))
-                        || !completion_prefix_matches_bytes(
-                            name,
-                            prefix,
-                            opts,
-                            locale_lowercase.as_ref(),
-                        )
+                        || !(name.starts_with(prefix)
+                            || opts.matches_folded_prefix(name, prefix, locale_lowercase.as_ref()))
                     {
                         return None;
                     }

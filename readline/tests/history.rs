@@ -141,6 +141,27 @@ impl HistoryBackend for CustomHistory {
     }
 }
 #[test]
+fn undo_stops_at_a_stale_history_edit() {
+    let mut history = History::new();
+    history.push("old");
+    let edit = |text: &[u8], previous: &[u8]| HistoryUndoEntry {
+        start: 0,
+        inserted: text.to_vec(),
+        deleted: previous.to_vec(),
+        undo_point: None,
+    };
+    history.set_undo_list(0, vec![edit(b"new", b""), edit(b"old", b"new")]);
+    history.replace(0, "new");
+    let terminal =
+        MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\x10\x1f\x1f\r".to_vec())]);
+    let mut editor = Editor::new(Config::default(), terminal, history);
+    assert_eq!(
+        editor.read_line(Prompt::new("> "), &mut ()).unwrap(),
+        ReadlineResult::Line(b"new".to_vec())
+    );
+}
+
+#[test]
 fn editor_uses_a_custom_backend_through_nested_reads() {
     let mut inner = History::new();
     for line in [b"discard".as_slice(), b"older", b"echo \xff"] {

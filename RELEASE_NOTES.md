@@ -18,6 +18,8 @@
   start of a repeated insertion even when the following text is identical.
 - If the line buffer cannot reserve space for repeated text, the read
   returns `ReadlineError::Io` (`OutOfMemory`) instead of panicking.
+- Undo stops if a recalled history edit would remove bytes that no longer
+  match, leaving the current command intact.
 - Accepting a line now returns the edit buffer directly, avoiding an extra
   copy even for large pastes. Reading multiple queued lines no longer
   copies all remaining input after each line.

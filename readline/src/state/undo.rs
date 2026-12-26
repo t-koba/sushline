@@ -96,8 +96,7 @@ impl EditorState {
     /// First vi command entry discards undo but can reuse its last insertion
     /// for dot. A deletion (empty insertion) differs from no edits this read.
     pub(crate) fn take_initial_vi_insert(&mut self) -> Option<Vec<u8>> {
-        self.commit_pending_undo();
-        let last = self.undo.undo_stack.pop();
+        let last = self.pop_undo();
         self.clear_undo();
         last.map(|entry| entry.inserted)
     }
@@ -298,12 +297,30 @@ impl EditorState {
         }
     }
 
-    pub(crate) fn undo(&mut self, vi_active: bool, bytewise: bool) -> bool {
+    // A history backend can retain undo records across a line replacement.
+    // Earlier inverses depend on this one, so stop at the first mismatch.
+    fn pop_undo(&mut self) -> Option<UndoRecord> {
         self.commit_pending_undo();
-        let Some(entry) = self.undo.undo_stack.pop() else {
+        let entry = self.undo.undo_stack.pop()?;
+        self.undo.vi_put_undo = None;
+        if !self.matches_undo_span(entry.start, &entry.inserted) {
+            self.undo.undo_stack.clear();
+            return None;
+        }
+        Some(entry)
+    }
+
+    fn matches_undo_span(&self, start: usize, removed: &[u8]) -> bool {
+        self.buffer
+            .as_bytes()
+            .get(start..)
+            .is_some_and(|tail| tail.starts_with(removed))
+    }
+
+    pub(crate) fn undo(&mut self, vi_active: bool, bytewise: bool) -> bool {
+        let Some(entry) = self.pop_undo() else {
             return false;
         };
-        self.undo.vi_put_undo = None;
         entry.undo(&mut self.buffer);
         // GNU leaves vi point on the last character when an undo restores
         // text at the end of the line; the raw buffer edit lands just
@@ -397,17 +414,7 @@ impl EditorState {
         removed: &[u8],
         restored: &[u8],
     ) -> bool {
-        if removed.is_empty() && restored.is_empty() {
-            return false;
-        }
-        let line = self.buffer.as_bytes();
-        let Some(end) = start.checked_add(removed.len()) else {
-            return false;
-        };
-        if start > line.len() || end > line.len() {
-            return false;
-        }
-        if &line[start..end] != removed {
+        if (removed.is_empty() && restored.is_empty()) || !self.matches_undo_span(start, removed) {
             return false;
         }
         self.commit_pending_undo();

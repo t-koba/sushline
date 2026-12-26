@@ -7,105 +7,70 @@
   `set_paren_blink_timeout` to change it between or during reads. Use
   `Duration::ZERO` to show the cursor movement without waiting.
 
-## Editing and replay
+## Editing and undo
 
-- Counted keyboard macros now finish all repetitions across prompts before
-  returning to typed input. If rebinding makes a macro call itself, the editor
-  stops the recursion and continues with your next key.
-- `yank-pop` selects the text for subsequent yanks, even at the next prompt,
-  until another kill. Undo once to remove the new yank and again to restore
-  the previous one.
-- Undo keeps character and word transpositions separate from earlier edits,
-  even when the two characters or words are identical.
-- Undo after changing word case returns the cursor to the end of the word,
-  even if some or all letters already had the requested case.
-- In Emacs overwrite mode, undo reverses the last key and restores the
-  starting cursor position, even past the end of the line. A counted replacement
-  undoes as one command. Counted Backspace inside the line leaves spaces
-  and saves the replaced text for yank. Ctrl-V can undo together
-  with surrounding typing. A multi-byte paste starts its own undo group.
-- Character-limited reads no longer recount the entire line after every
-  character typed at the end.
-- Bracketed paste inserts once, even with a numeric prefix or in overwrite
-  mode. Large pastes bypass per-key dispatch, and the next typed character
-  still overwrites as usual.
-- Vi `.` repeats pasted and quoted text literally, including newlines, even
-  across consecutive repeats. Repeating `R` replaces the recorded number of
-  characters rather than bytes. After the first Escape or an insert-mode
-  rubout or kill, `.` uses the last insertion group. Undo returns to the
-  start of a repeated insertion even when the following text is identical.
-- If the line buffer cannot reserve space for repeated text, the read
-  returns `ReadlineError::Io` (`OutOfMemory`) instead of panicking.
-- Browsing unchanged history entries no longer writes them back or saves
-  extra copies for `revert-all-at-newline`. Fetching the displayed entry
-  again keeps its live undo history separate from the stored command.
-- Undo stops if a recalled history edit would remove bytes that no longer
-  match, leaving the current command intact. Live application edits still
-  undo by range.
-- Accepting a line now returns the edit buffer directly, avoiding an extra
-  copy even for large pastes. Reading multiple queued lines no longer
-  copies all remaining input after each line.
-- Undo restores the cursor at the original deletion, word kill, yank or vi
-  put even when identical text follows. In vi mode, `3.` after `P` inserts
-  three intact copies of the text.
-- Case changes preserve non-UTF-8 bytes and leave the cursor in the right
-  place even when a letter changes byte length. `LineBuffer::len_chars`
-  stays accurate after line kills.
-- `forward-byte` and `backward-byte` reverse for negative counts and ring
-  once on overshoot. `next-screen-line` and `previous-screen-line` move one
-  terminal width in characters regardless of count.
-- `blink-matching-paren` also matches brackets and braces. An explicit
-  numeric argument suppresses the blink. Buffered input and macro playback
-  no longer pause at each match.
-- Keyboard macros replay individually typed letters, multibyte characters,
-  quoted input, pastes and history searches. Esc can end a search without
-  turning the next key into a Meta command. Inputrc macros can search and
-  accept a match.
-- Bracketed paste preserves high bytes even with `convert-meta` enabled.
-  Ctrl-V can quote a Ctrl-C byte in searches and the named-command prompt;
-  SIGINT still follows your interrupt policy.
+- Undo returns to the original edit even when identical text follows a
+  deletion, kill, yank or vi put. Transposing identical characters or words
+  still counts as an edit. Undoing a case change lands at the word’s end,
+  even if its case was already correct.
+- `yank-pop` selects what you’ll yank until the next kill, even across
+  prompts. Undo once to remove the new yank and again to restore the old one.
+- In Emacs overwrite mode, undo reverses one replacement command, including
+  counted replacements extending past the line. Counted Backspace inside
+  the line leaves spaces and saves the replaced text for yank.
+- Bracketed paste inserts once even with a count or in overwrite mode, and
+  preserves high bytes with `convert-meta`. A multi-byte paste has its own
+  undo group; Ctrl-V can undo with surrounding typing.
+- Case changes preserve raw bytes and keep the cursor aligned when letters change length in
+  bytes. `LineBuffer::len_chars` stays accurate after line kills. Failed
+  allocation for repeated text returns `ReadlineError::Io` (`OutOfMemory`).
 
-## History and completion
+## Repeating commands
 
-- Truncating history through a symlink keeps the original target path if
-  the link changes during truncation, protecting the new target from overwrite.
-  On Unix and Windows, truncation and append both recheck the locked file
-  before writing so a waiting append follows a replacement.
-- `read_file` and `read_file_range` stream directly into the new history,
-  including multiline entries. Timestamp detection no longer rereads the
-  first line. Failed `load_file` reads leave existing history intact.
-- Reverting an edit after a joined range import no longer makes
-  `append_new_to_file` duplicate a continuation. Unix appends respect
-  the umask for new files and preserve existing permissions.
-- Start a non-incremental history search with `^` to match only the start
-  of a line, including in vi `/` and `?` searches and their repeats.
-  Ctrl-W kills the last query word, Ctrl-U kills the whole query, and
-  Backspace on an empty query returns to editing. Search Backspace also
-  removes a whole UTF-8 character after raw bytes.
-- After `fetch-history` or a non-incremental search, moving past the newest
-  entry restores your draft and its undo history.
-- With a negative count, `history-search-backward` now skips an unrelated
-  saved draft just like `history-search-forward`.
-- Repeating Meta-. past a missing numbered argument preserves the draft and
-  continues through history. A negative repeat reverses the search direction
-  until you reverse it again.
-- Dynamic completion skips entries removed by hooks before it reaches them.
-  If a hook supplies a sort key containing NUL, completion sorts the whole
-  list by byte order. Listings preserve trailing spaces in labels, and
+- Vi `.` repeats pasted and quoted text literally, including newlines.
+  After the first Escape or an insert-mode rubout or kill, it repeats the
+  last insertion group. `R` repeats by character, not byte. After `P`, `3.`
+  puts three intact copies. Undo returns to the start of a repeated insertion.
+- Keyboard macros replay typing, quoted input, pastes and history searches.
+  Counts carry across prompts. Recursive rebinding stops playback without
+  losing your next key. Inputrc macros can search and accept a match.
+- Negative counts reverse byte motions; overshooting rings once. Screen-line
+  motions move one terminal width in characters regardless of count.
+  `blink-matching-paren` includes brackets and braces. Numeric arguments
+  suppress blinking; buffered input and macros skip the pause.
+
+## Searching and recalling history
+
+- Start a non-incremental query with `^` to match line starts, including
+  vi `/`, `?` and repeats. Ctrl-W removes a word, Ctrl-U clears the query,
+  and Backspace removes a character or exits an empty query. Esc can end a
+  search without making the next key a Meta command. Ctrl-V quotes Ctrl-C
+  bytes in searches and named commands without changing SIGINT handling.
+- Move past the newest entry after `fetch-history` or non-incremental search
+  to recover your draft and undo history. Negative `history-search-backward`
+  skips unrelated drafts. Meta-. skips missing arguments on further repeats
+  without losing the draft; a negative repeat reverses direction until reversed again.
+- Browsing no longer rewrites unchanged entries. Refetching the current entry
+  keeps live undo history. Undo stops before removing mismatched bytes from
+  recalled edits; live application edits still undo by range.
+
+## History files
+
+- `read_file` and `read_file_range` stream multiline entries. Failed
+  `load_file` reads leave existing history intact. Reverting a joined range
+  import no longer duplicates continuations on append.
+- Truncation keeps the original target path if a symlink changes. On Unix
+  and Windows, append and truncation recheck the locked file before writing.
+  Unix appends honor the umask and preserve existing permissions.
+
+## Completion and large inputs
+
+- Dynamic completion skips entries removed by hooks. A NUL in a hook’s sort
+  key switches the list to byte order. Labels keep trailing spaces, and
   `visible-stats` no longer widens columns for nonfilename matches.
-
-## Long commands and large inputs
-
-Redisplay and horizontal scrolling use less temporary memory. Large pastes,
-counted edits, word motions, transpositions and bracket searches avoid repeated
-work. History expansion streams word ranges, stops at numeric endpoints,
-and reuses the search text for `!??` and matched word for `!%`. Path modifiers
-and field quoting avoid per-step and per-word copies. Ending a search no longer
-copies the saved undo stack. New reads reuse previous queries, and repeated
-case-insensitive searches avoid redundant scans.
-Completion handles long shared prefixes faster and uses less
-memory when matching filenames, users, hosts and glob patterns, completing quoted words,
-editing mid-word, removing duplicates, listing or exporting matches and
-cycling through menu choices. The pager formats rows only as you reach them.
-Filename completion skips redundant directory checks, and command completion
-checks executability only for names that match the typed prefix in `PATH`.
+- Completion handles long shared prefixes with less work, checks only matching
+  `PATH` names for executability and formats rows as you page through them.
+- Long lines, large pastes and queued reads need fewer scans and copies, from
+  character counting and redisplay through acceptance. History searches reuse
+  queries. Expansion streams word ranges, stops at numeric endpoints and
+  avoids repeated copies when quoting fields or chaining path modifiers.

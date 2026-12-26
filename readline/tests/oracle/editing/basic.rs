@@ -3235,7 +3235,7 @@ fn bash_and_sushline_group_insert_across_cursor_motion_at_group_end() {
 }
 
 #[test]
-fn bash_and_sushline_split_overwrite_undo_after_cursor_motion() {
+fn bash_and_sushline_match_overwrite_undo_and_paste() {
     // Overwriting bytes replaces text instead of extending the pending insert
     // run, so each overwrite keeps its own undo entry even when point returns
     // to the run's end. Plain inserts at that point still join the run.
@@ -3250,6 +3250,11 @@ fn bash_and_sushline_split_overwrite_undo_after_cursor_motion() {
             "plain_insert_control_joins_run_after_motion",
             b"abcdef\x01\x06\x06\x06X\x02\x06Y\x1f\r".as_slice(),
             "abcdef",
+        ),
+        (
+            "paste_inserts_once_then_overwrite_resumes",
+            b"abcdef\x01\x10\x1b3\x1b[200~XY\x1b[201~z\r",
+            "XYzbcdef",
         ),
     ];
     let batched = cases

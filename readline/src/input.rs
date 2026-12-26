@@ -597,8 +597,18 @@ where
         // finished it, so replay cannot swallow the following keystrokes.
         state.record_macro_raw_keys(&pending);
         state.record_macro_raw_keys(BRACKETED_PASTE_END_SEQUENCE);
+        // A paste inserts once, even in overwrite mode. Only subsequent
+        // typed characters replace text; a prefix count never repeats a paste.
+        state.take_numeric_arg();
         if !pending.is_empty() {
-            self.insert_literal(state, &pending);
+            self.begin_literal_insert(state, pending.len() == 1, false);
+            state.record_vi_insert_bytes(&pending);
+            if state.buffer.is_empty() {
+                state.buffer = LineBuffer::from_bytes(pending);
+            } else {
+                state.buffer.insert_bytes(&pending);
+            }
+            state.after_self_insert();
         }
         state.mark = Some(start);
     }
@@ -751,22 +761,26 @@ where
         self.insert_literal_with_count(state, bytes, count);
     }
 
-    fn insert_literal_with_count(&mut self, state: &mut EditorState, bytes: &[u8], count: u32) {
+    fn begin_literal_insert(&self, state: &mut EditorState, single_byte: bool, overwrites: bool) {
         state.display.pending_text = true;
-        let bytewise = self.char_motion_is_bytewise();
-        let raw_overwrite = state.input.quoted_multibyte_tail
-            || (!state.input.quoted_single_byte && bytes.iter().any(|byte| *byte >= 0x80));
-        let overwrites = state.overwrite_mode
-            && state.buffer.point() < state.buffer.len_bytes()
-            && !state.input.quoted_single_byte;
         state.record_insert_undo(
-            count == 1 && bytes.len() == 1,
+            single_byte,
             self.keymap.current_builtin() == KeyMapName::ViInsert,
             overwrites,
         );
+    }
+
+    fn insert_literal_with_count(&mut self, state: &mut EditorState, bytes: &[u8], count: u32) {
+        let overwrites = state.overwrite_mode
+            && state.buffer.point() < state.buffer.len_bytes()
+            && !state.input.quoted_single_byte;
+        self.begin_literal_insert(state, count == 1 && bytes.len() == 1, overwrites);
         if !state.overwrite_mode {
             state.buffer.insert_repeated_bytes(bytes, count);
         } else {
+            let bytewise = self.char_motion_is_bytewise();
+            let raw_overwrite = state.input.quoted_multibyte_tail
+                || (!state.input.quoted_single_byte && bytes.iter().any(|byte| *byte >= 0x80));
             for _ in 0..count {
                 let start = state.buffer.byte_point();
                 // A quoted single byte is inserted, never overwritten, in vi

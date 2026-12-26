@@ -68,21 +68,23 @@ where
                 state.after_cursor_motion();
                 Ok(EditorOutcome::Continue)
             }
-            EditCommand::BackwardWord => {
+            EditCommand::BackwardWord | EditCommand::ForwardWord => {
                 let _ = take_vi_motion_operator(state, command, key);
                 let Some(word_breaks) = self.editing_word_breaks(state, hooks)? else {
                     return Ok(EditorOutcome::Continue);
                 };
                 let unicode = !self.char_motion_is_bytewise();
-                repeat_signed(
-                    state,
-                    |state| {
-                        state.buffer.backward_word(word_breaks.as_deref(), unicode);
-                    },
-                    |state| {
-                        state.buffer.forward_word(word_breaks.as_deref(), unicode);
-                    },
-                );
+                let arg = state.take_numeric_arg().unwrap_or(1);
+                let step = if (command == EditCommand::ForwardWord) != arg.is_negative() {
+                    LineBuffer::forward_word
+                } else {
+                    LineBuffer::backward_word
+                };
+                for _ in 0..arg.unsigned_abs() {
+                    if !step(&mut state.buffer, word_breaks.as_deref(), unicode) {
+                        break;
+                    }
+                }
                 state.after_cursor_motion();
                 Ok(EditorOutcome::Continue)
             }
@@ -138,24 +140,6 @@ where
                     self.ding()?;
                 }
                 self.finish_vi_motion_operator(state, op_start, key, false, None);
-                state.after_cursor_motion();
-                Ok(EditorOutcome::Continue)
-            }
-            EditCommand::ForwardWord => {
-                let _ = take_vi_motion_operator(state, command, key);
-                let Some(word_breaks) = self.editing_word_breaks(state, hooks)? else {
-                    return Ok(EditorOutcome::Continue);
-                };
-                let unicode = !self.char_motion_is_bytewise();
-                repeat_signed(
-                    state,
-                    |state| {
-                        state.buffer.forward_word(word_breaks.as_deref(), unicode);
-                    },
-                    |state| {
-                        state.buffer.backward_word(word_breaks.as_deref(), unicode);
-                    },
-                );
                 state.after_cursor_motion();
                 Ok(EditorOutcome::Continue)
             }
@@ -295,12 +279,6 @@ fn char_motion_is_bytewise(byte_oriented: bool, utf8_locale: bool) -> bool {
     byte_oriented || !utf8_locale
 }
 
-/// Move point by characters honoring a signed numeric argument, like
-/// `repeat_signed`: a negative argument moves the opposite way. Returns
-/// false when the caller should ring once. Paired Bash 5.3 / Readline 8.3
-/// fixtures show a direction asymmetry: a backward walk that cannot satisfy
-/// its count rings even after moving, while a forward walk rings only when
-/// no step at all was possible. A zero count or a satisfied count is silent.
 /// Vi command mode keeps point on the last character. A counted motion that
 /// runs out after moving at least once is silent; starting on that character
 /// rings once without moving.
@@ -319,6 +297,12 @@ fn move_by_char_vi_forward(state: &mut EditorState, bytewise: bool) -> bool {
     true
 }
 
+/// Move point by characters honoring a signed numeric argument:
+/// a negative argument moves the opposite way. Returns
+/// false when the caller should ring once. Paired Bash 5.3 / Readline 8.3
+/// fixtures show a direction asymmetry: a backward walk that cannot satisfy
+/// its count rings even after moving, while a forward walk rings only when
+/// no step at all was possible. A zero count or a satisfied count is silent.
 fn move_by_char(state: &mut EditorState, forward: bool, bytewise: bool) -> bool {
     let arg = state.take_numeric_arg().unwrap_or(1);
     let moving_forward = forward != (arg < 0);

@@ -1,28 +1,5 @@
 use super::EditorState;
 
-pub(crate) fn repeat<F>(state: &mut EditorState, mut op: F)
-where
-    F: FnMut(&mut EditorState),
-{
-    let count = repeat_count(state.take_numeric_arg());
-    for _ in 0..count {
-        op(state);
-    }
-}
-
-pub(crate) fn repeat_signed<F, R>(state: &mut EditorState, mut forward: F, mut reverse: R)
-where
-    F: FnMut(&mut EditorState),
-    R: FnMut(&mut EditorState),
-{
-    let arg = state.take_numeric_arg().unwrap_or(1);
-    let count = arg.unsigned_abs();
-    let op: &mut dyn FnMut(&mut EditorState) = if arg < 0 { &mut reverse } else { &mut forward };
-    for _ in 0..count {
-        op(state);
-    }
-}
-
 pub(crate) fn repeat_count(arg: Option<i32>) -> u32 {
     arg.unwrap_or(1).unsigned_abs()
 }

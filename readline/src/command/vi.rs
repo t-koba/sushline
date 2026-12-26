@@ -1,5 +1,21 @@
 use super::*;
 
+/// Run a counted vi word motion until point stops changing. Only a stall
+/// on the first requested step can trigger a boundary bell.
+fn repeat_vi_word_motion(
+    state: &mut EditorState,
+    mut step: impl FnMut(&mut EditorState, usize),
+) -> bool {
+    for i in 0..repeat_count(state.take_numeric_arg()) {
+        let before = state.buffer.point();
+        step(state, before);
+        if state.buffer.point() == before {
+            return i == 0;
+        }
+    }
+    false
+}
+
 /// In the C locale GNU's bytewise word scan still advances inside a final
 /// multibyte character, so a stalled grapheme motion there does not ring.
 fn vi_line_ends_with_multibyte(state: &EditorState) -> bool {
@@ -373,7 +389,7 @@ where
                     return Ok(EditorOutcome::Continue);
                 };
                 self.apply_vi_motion_with_operator(state, key, false, |state| {
-                    repeat(state, |state| {
+                    repeat_vi_word_motion(state, |state, _| {
                         if bytewise {
                             vi_bytewise_backward_word(state, word_breaks.as_deref(), true);
                         } else {
@@ -400,9 +416,7 @@ where
                 // step stay silent.
                 let mut stalled = false;
                 self.apply_vi_motion_with_operator(state, key, false, |state| {
-                    let mut first = true;
-                    repeat(state, |state| {
-                        let before = state.buffer.point();
+                    stalled = repeat_vi_word_motion(state, |state, _| {
                         if bytewise {
                             vi_bytewise_backward_word(state, word_breaks.as_deref(), bigword);
                         } else if bigword {
@@ -410,10 +424,6 @@ where
                         } else {
                             state.buffer.vi_backward_word(word_breaks.as_deref());
                         }
-                        if first && state.buffer.point() == before {
-                            stalled = true;
-                        }
-                        first = false;
                     });
                 });
                 if stalled {
@@ -431,7 +441,7 @@ where
             {
                 let bytewise = self.char_motion_is_bytewise();
                 self.apply_vi_motion_with_operator(state, key, true, |state| {
-                    repeat(state, |state| {
+                    repeat_vi_word_motion(state, |state, _| {
                         if bytewise {
                             state.buffer.end_bigword_bytewise();
                         } else {
@@ -446,7 +456,7 @@ where
                 };
                 let bytewise = self.char_motion_is_bytewise();
                 self.apply_vi_motion_with_operator(state, key, true, |state| {
-                    repeat(state, |state| {
+                    repeat_vi_word_motion(state, |state, _| {
                         if bytewise {
                             state.buffer.vi_end_word_bytewise(word_breaks.as_deref());
                         } else {
@@ -458,7 +468,7 @@ where
             "vi-fWord" | "vi-forward-bigword" => {
                 let change_operator = matches!(state.vi.vi_operator, Some(ViOperator::Change));
                 self.apply_vi_motion_with_operator(state, key, false, |state| {
-                    repeat(state, |state| {
+                    repeat_vi_word_motion(state, |state, _| {
                         if change_operator {
                             state.buffer.forward_bigword_end();
                         } else {
@@ -470,42 +480,20 @@ where
             "vi-forward-word" | "vi-fword" | "vi-next-word" => {
                 let had_operator = state.vi.vi_operator.is_some();
                 let bytewise = self.char_motion_is_bytewise();
-                if command == "vi-next-word" && key == b"W" {
-                    let change_operator = matches!(state.vi.vi_operator, Some(ViOperator::Change));
-                    let mut stalled = false;
-                    self.apply_vi_motion_with_operator(state, key, false, |state| {
-                        let mut first = true;
-                        repeat(state, |state| {
-                            let before = state.buffer.point();
-                            if change_operator {
-                                state.buffer.forward_bigword_end();
-                            } else {
-                                state.buffer.forward_bigword();
-                            }
-                            clamp_vi_word_motion_point(state, had_operator, bytewise, true, before);
-                            if first && state.buffer.point() == before {
-                                stalled = true;
-                            }
-                            first = false;
-                        });
-                    });
-                    // GNU rings once when a plain word motion cannot advance,
-                    // including the first counted step that runs off the line.
-                    if stalled && !had_operator && (bytewise || !vi_line_ends_with_multibyte(state))
-                    {
-                        self.ding()?;
-                    }
-                    return Ok(EditorOutcome::Continue);
-                }
-                let Some(word_breaks) = self.editing_word_breaks(state, hooks)? else {
-                    return Ok(EditorOutcome::Continue);
+                let bigword = command == "vi-next-word" && key == b"W";
+                let word_breaks = if bigword {
+                    None
+                } else {
+                    let Some(breaks) = self.editing_word_breaks(state, hooks)? else {
+                        return Ok(EditorOutcome::Continue);
+                    };
+                    breaks
                 };
-                let change_operator = matches!(state.vi.vi_operator, Some(ViOperator::Change));
+                let change = matches!(state.vi.vi_operator, Some(ViOperator::Change));
                 let change_count =
-                    change_operator.then(|| state.take_numeric_arg().unwrap_or(1).unsigned_abs());
+                    (change && !bigword).then(|| repeat_count(state.take_numeric_arg()));
                 let mut stalled = false;
                 self.apply_vi_motion_with_operator(state, key, false, |state| {
-                    let mut first = true;
                     if let Some(count) = change_count {
                         if bytewise {
                             state
@@ -514,27 +502,20 @@ where
                         } else {
                             state.buffer.vi_change_words(count, word_breaks.as_deref());
                         }
-                    } else {
-                        repeat(state, |state| {
-                            let before = state.buffer.point();
-                            if bytewise {
-                                vi_bytewise_forward_word(state, word_breaks.as_deref());
-                            } else {
-                                state.buffer.vi_forward_word(word_breaks.as_deref());
-                            }
-                            clamp_vi_word_motion_point(
-                                state,
-                                had_operator,
-                                bytewise,
-                                false,
-                                before,
-                            );
-                            if first && state.buffer.point() == before {
-                                stalled = true;
-                            }
-                            first = false;
-                        });
+                        return;
                     }
+                    stalled = repeat_vi_word_motion(state, |state, before| {
+                        if bigword && change {
+                            state.buffer.forward_bigword_end();
+                        } else if bigword {
+                            state.buffer.forward_bigword();
+                        } else if bytewise {
+                            vi_bytewise_forward_word(state, word_breaks.as_deref());
+                        } else {
+                            state.buffer.vi_forward_word(word_breaks.as_deref());
+                        }
+                        clamp_vi_word_motion_point(state, had_operator, bytewise, bigword, before);
+                    });
                 });
                 if stalled && !had_operator && (bytewise || !vi_line_ends_with_multibyte(state)) {
                     self.ding()?;

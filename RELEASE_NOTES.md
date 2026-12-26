@@ -21,7 +21,8 @@
 - Counted inserts, character deletions, word kills and Unix rubouts shift
   the rest of the draft just once, even with a large numeric argument.
   Ctrl-T and backward word motions no longer scan the whole line to find
-  a neighboring character. Character searches and bracket matching now stop
+  a neighboring character. Counted Emacs and vi word motions stop as soon
+  as they reach a boundary. Character searches and bracket matching now stop
   at the requested match without building a character list for the line.
   Shell word commands no longer copy the draft for each step or keep
   calling `shell_word_spans` when a motion or kill cannot advance.

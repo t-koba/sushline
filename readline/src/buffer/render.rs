@@ -351,51 +351,19 @@ impl LineBuffer {
         &self,
         mut spans: Vec<HighlightSpan>,
     ) -> Vec<HighlightSpan> {
-        if spans.is_empty() {
-            return spans;
-        }
-        let units: Vec<_> = decoded_units(&self.bytes).collect();
-        let mut unit_index = 0;
         let mut previous_end = 0;
-        let mut normalized_end = 0;
         for span in &mut spans {
-            let (raw_start, raw_end) = (span.start, span.end);
-            if raw_start >= raw_end
-                || raw_end > self.bytes.len()
-                || raw_start < previous_end
-                || !is_valid_sgr(&span.sgr)
-            {
+            if span.start >= span.end || span.end > self.bytes.len() || !is_valid_sgr(&span.sgr) {
                 return Vec::new();
             }
-            previous_end = raw_end;
-            while unit_index < units.len() && units[unit_index].1 <= raw_start {
-                unit_index += 1;
-            }
-            let start = units
-                .get(unit_index)
-                .filter(|(idx, _, _)| *idx < raw_start)
-                .map_or(raw_start, |(idx, _, _)| *idx);
-            let mut end = raw_end;
-            let mut next_unit = unit_index;
-            while let Some(&(_, unit_end, _)) = units.get(next_unit) {
-                if raw_end < unit_end {
-                    end = unit_end;
-                    next_unit += 1;
-                    break;
-                }
-                if raw_end == unit_end {
-                    next_unit += 1;
-                    break;
-                }
-                next_unit += 1;
-            }
-            if start >= end || normalized_end > start {
+            // Only the endpoints can split a scalar. Check overlap after
+            // expansion, including adjacent spans inside the same scalar.
+            span.start = self.decoded_unit_containing(span.start).unwrap().0;
+            span.end = self.decoded_unit_containing(span.end - 1).unwrap().1;
+            if span.start < previous_end {
                 return Vec::new();
             }
-            span.start = start;
-            span.end = end;
-            normalized_end = end;
-            unit_index = next_unit;
+            previous_end = span.end;
         }
         spans
     }
@@ -416,7 +384,7 @@ impl LineBuffer {
     ///
     /// `base_col` is the unwrapped absolute column where buffer display
     /// starts (the prompt last-line width); TAB stops count from it, sharing
-    /// the basis with `screen_positions`.
+    /// the basis with `screen_units`.
     pub(crate) fn render_text(
         &self,
         mark: Option<usize>,
@@ -435,20 +403,16 @@ impl LineBuffer {
         rows: usize,
         options: RenderOptions<'_>,
     ) -> (Self, usize) {
-        let positions = self
-            .display_buffer(&[])
-            .screen_positions(prompt_width, columns, options);
         let mut end = 0;
         let mut end_row = prompt_width / columns;
-        for (_, next, unit) in decoded_units(&self.bytes) {
-            // The table has one entry per byte index, including interiors.
-            let (_, (row, col)) = positions[next];
+        let display = self.display_buffer(&[]);
+        for (unit, row, col) in display.screen_units(prompt_width, columns, &options) {
             // A full last row leaves a pending wrap; a literal newline
             // would actually move the cursor off that row.
-            if row >= rows && (row != rows || col != 0 || matches!(unit, DecodedUnit::Char('\n'))) {
+            if row >= rows && (row != rows || col != 0 || self.bytes[unit.start] == b'\n') {
                 break;
             }
-            end = next;
+            end = unit.end;
             end_row = row;
         }
         let mut prefix = Self::from_bytes(self.bytes[..end].to_vec());
@@ -474,20 +438,10 @@ impl LineBuffer {
         columns: usize,
         options: RenderOptions<'_>,
     ) -> (usize, usize) {
-        let columns = columns.max(1);
-        let target = target.min(self.bytes.len());
-        let mut found = None;
-        self.display_buffer(&[]).walk_screen_positions(
-            prompt_width,
-            columns,
-            options,
-            |idx, pos| {
-                if found.is_none() && idx == target {
-                    found = Some(pos);
-                }
-            },
-        );
-        found.unwrap_or((0, prompt_width % columns))
+        let mut display = self.display_buffer(&[]);
+        display.point = target.min(self.bytes.len());
+        let (_, row, col) = display.measure_screen(prompt_width, columns, &options, false);
+        (row, col)
     }
 
     fn region(&self, mark: Option<usize>, active: bool) -> Option<(usize, usize)> {
@@ -542,68 +496,57 @@ impl RenderUnit<'_> {
     }
 }
 
-fn push_render_units<'a>(
-    bytes: &'a [u8],
+fn segment_units(
+    bytes: &[u8],
     base: usize,
     character_mode: bool,
-    out: &mut Vec<RenderUnit<'a>>,
-) {
-    let mut units = decoded_units(bytes).peekable();
-    while let Some((idx, next, unit)) = units.next() {
-        if character_mode
-            && let DecodedUnit::Char(ch) = unit
-            && !ch.is_control()
-        {
-            let mut run_end = next;
-            while let Some(&(_, peek_end, DecodedUnit::Char(next_ch))) = units.peek() {
-                if next_ch.is_control() {
-                    break;
-                }
-                units.next();
-                run_end = peek_end;
-            }
-            let text = std::str::from_utf8(&bytes[idx..run_end])
-                .expect("a run of decoded characters is valid UTF-8");
-            for (offset, cluster) in text.grapheme_indices(true) {
-                let start = base + idx + offset;
-                let end = start + cluster.len();
-                let first = cluster.chars().next().expect("graphemes are nonempty");
+) -> impl Iterator<Item = RenderUnit<'_>> {
+    let (text, scalars) = if character_mode {
+        (bytes, &[][..])
+    } else {
+        (&[][..], bytes)
+    };
+    // UAX #29 isolates controls except for CRLF, which displays as two
+    // separate units here. Malformed bytes always stand alone.
+    let graphemes = text.utf8_chunks().flat_map(|chunk| {
+        let valid = chunk
+            .valid()
+            .split_inclusive('\r')
+            .flat_map(|run| run.graphemes(true))
+            .map(|text| {
+                let first = text.chars().next().expect("graphemes are nonempty");
                 let first_scalar_len = first.len_utf8();
-                let kind = if cluster.len() == first_scalar_len {
+                let kind = if text.len() == first_scalar_len {
                     RenderUnitKind::Decoded(DecodedUnit::Char(first))
                 } else {
                     RenderUnitKind::Cluster {
-                        text: cluster,
+                        text,
                         first_scalar_len,
-                        width: cluster_width(cluster),
+                        width: cluster_width(text),
                     }
                 };
-                out.push(RenderUnit { start, end, kind });
-            }
-            continue;
-        }
-        out.push(RenderUnit {
-            start: base + idx,
-            end: base + next,
-            kind: RenderUnitKind::Decoded(unit),
-        });
-    }
+                (text.len(), kind)
+            });
+        valid.chain(
+            chunk
+                .invalid()
+                .iter()
+                .map(|&byte| (1, RenderUnitKind::Decoded(DecodedUnit::Raw(byte)))),
+        )
+    });
+    let decoded = decoded_units(scalars)
+        .map(|(start, end, unit)| (end - start, RenderUnitKind::Decoded(unit)));
+    let mut end = base;
+    graphemes.chain(decoded).map(move |(len, kind)| {
+        let start = end;
+        end += len;
+        RenderUnit { start, end, kind }
+    })
 }
 
-fn snap_region_to_units(
-    region: Option<(usize, usize)>,
-    units: &[RenderUnit<'_>],
-) -> Option<(usize, usize)> {
-    let (mut start, mut end) = region?;
-    for unit in units {
-        if unit.start < start && start < unit.end {
-            start = unit.start;
-        }
-        if unit.start < end && end < unit.end {
-            end = unit.end;
-        }
-    }
-    Some((start, end))
+enum DisplayPart<'a> {
+    Hidden(&'a [u8]),
+    Unit(RenderUnit<'a>),
 }
 
 /// Temporary display buffer, with the suffix logically appended after the edit line.
@@ -622,59 +565,84 @@ impl DisplayBuffer<'_> {
         self.line.bytes.len() + self.suffix.len()
     }
 
-    fn render_units(&self, options: RenderOptions<'_>) -> Vec<RenderUnit<'_>> {
+    fn render_units(&self, options: &RenderOptions<'_>) -> impl Iterator<Item = RenderUnit<'_>> {
         let character_mode = !options.byte_oriented && options.utf8_locale;
-        let line_end = self.line.bytes.len();
-        let mut units = Vec::new();
-        push_render_units(&self.line.bytes, 0, character_mode, &mut units);
-        push_render_units(self.suffix, line_end, character_mode, &mut units);
-        units
+        segment_units(&self.line.bytes, 0, character_mode).chain(segment_units(
+            self.suffix,
+            self.line.bytes.len(),
+            character_mode,
+        ))
     }
 
-    /// Visit the screen position of every buffer byte index in order, as the
-    /// full position table would record it: index 0 first, then each unit's
-    /// interior bytes and its end.
-    fn walk_screen_positions(
+    /// Active regions take priority over highlighting. Any overlap styles
+    /// the entire display unit, including when point is inside a scalar.
+    fn walk_styled(
         &self,
+        mark: Option<usize>,
+        options: &RenderOptions<'_>,
+        highlights: &[HighlightSpan],
+        mut emit: impl FnMut(DisplayPart<'_>),
+    ) {
+        use DisplayPart::{Hidden, Unit};
+        let region = self.line.region(mark, options.active_region);
+        let mut highlights = highlights.iter().enumerate().peekable();
+        let mut current = None;
+        let mut active = false;
+        for unit in self.render_units(options) {
+            while highlights
+                .peek()
+                .is_some_and(|(_, span)| span.end <= unit.start)
+            {
+                highlights.next();
+            }
+            let inside = region.is_some_and(|(start, end)| start < unit.end && end > unit.start);
+            let highlight = highlights
+                .peek()
+                .filter(|(_, span)| !inside && span.start < unit.end);
+            let index = highlight.map(|(i, _)| *i);
+            if active != inside || current != index {
+                if active {
+                    emit(Hidden(&options.active_region_end));
+                } else if current.is_some() {
+                    emit(Hidden(b"\x1b[0m"));
+                }
+                if inside {
+                    emit(Hidden(&options.active_region_start));
+                } else if let Some((_, span)) = highlight {
+                    emit(Hidden(span.sgr.as_bytes()));
+                }
+                active = inside;
+                current = index;
+            }
+            emit(Unit(unit));
+        }
+        if active {
+            emit(Hidden(&options.active_region_end));
+        } else if current.is_some() {
+            emit(Hidden(b"\x1b[0m"));
+        }
+    }
+
+    /// Stream whole display units and the cursor position after each one.
+    fn screen_units<'a>(
+        &'a self,
         prompt_width: usize,
         columns: usize,
-        options: RenderOptions<'_>,
-        mut visit: impl FnMut(usize, (usize, usize)),
-    ) {
+        options: &'a RenderOptions<'_>,
+    ) -> impl Iterator<Item = (RenderUnit<'a>, usize, usize)> {
         let mut row = prompt_width / columns;
         let mut col = prompt_width % columns;
         // Unwrapped absolute column from line start; TAB expansion shares
         // this basis with `render_text` so cursor math and output agree.
         let mut abs_col = prompt_width;
-        visit(0, (row, col));
         let mut display = String::new();
-        for unit in self.render_units(options.clone()) {
-            let start_row = row;
-            let start_col = col;
+        self.render_units(options).map(move |unit| {
             match &unit.kind {
-                RenderUnitKind::Cluster {
-                    width,
-                    first_scalar_len,
-                    ..
-                } => {
+                RenderUnitKind::Cluster { width, .. } => {
                     let (added, next_col) = advance_cell(col, *width, columns);
                     row += added;
                     col = next_col;
                     abs_col += *width;
-                    // Scalar boundaries inside a grapheme share the trailing
-                    // cell; bytes inside a scalar keep the scalar-start cell.
-                    let first_scalar_end = unit.start + first_scalar_len;
-                    for interior in (unit.start + 1)..unit.end {
-                        visit(
-                            interior,
-                            if interior < first_scalar_end {
-                                (start_row, start_col)
-                            } else {
-                                (row, col)
-                            },
-                        );
-                    }
-                    visit(unit.end, (row, col));
                 }
                 RenderUnitKind::Decoded(decoded) => {
                     display.clear();
@@ -704,55 +672,61 @@ impl DisplayBuffer<'_> {
                         col = next;
                         abs_col += char_width(rendered);
                     }
-                    // Byte-wise motion can rest inside a valid UTF-8 sequence.
-                    // Record each interior byte so point lookups stay exact;
-                    // the rendered bytes are unchanged, only the position
-                    // table gains entries. UTF-8 scalar rendering keeps the
-                    // scalar start; byte-split rendering advances by the
-                    // rendered prefix.
-                    let idx = unit.start;
-                    let next = unit.end;
-                    if next > idx + 1 {
-                        if let DecodedUnit::Char(ch) = decoded
-                            && renders_byte_split(*ch, options.byte_oriented, options.utf8_locale)
-                        {
-                            let byte_len = next - idx;
-                            for prefix_len in 1..byte_len {
-                                let prefix =
-                                    byte_split_prefix(*ch, prefix_len, options.output_meta);
-                                let mut row_k = start_row;
-                                let mut col_k = start_col;
-                                for rendered in prefix.chars() {
-                                    let (added, next_col) =
-                                        advance_cell(col_k, char_width(rendered), columns);
-                                    row_k += added;
-                                    col_k = next_col;
-                                }
-                                visit(idx + prefix_len, (row_k, col_k));
-                            }
-                        } else {
-                            for interior in (idx + 1)..next {
-                                visit(interior, (start_row, start_col));
-                            }
-                        }
-                    }
-                    visit(next, (row, col));
                 }
             }
-        }
+            (unit, row, col)
+        })
     }
 
-    fn screen_positions(
+    fn measure_screen(
         &self,
         prompt_width: usize,
         columns: usize,
-        options: RenderOptions<'_>,
-    ) -> Vec<(usize, (usize, usize))> {
-        let mut positions = Vec::new();
-        self.walk_screen_positions(prompt_width, columns, options, |idx, pos| {
-            positions.push((idx, pos));
-        });
-        positions
+        options: &RenderOptions<'_>,
+        full: bool,
+    ) -> (usize, usize, usize) {
+        let columns = columns.max(1);
+        let (mut row, mut col) = (prompt_width / columns, prompt_width % columns);
+        let mut point = None;
+        for (unit, next_row, next_col) in self.screen_units(prompt_width, columns, options) {
+            if point.is_none() && self.point < unit.end {
+                // Interior bytes share the start cell except after the first
+                // scalar of a cluster or in byte-split display mode.
+                if self.point > unit.start {
+                    match unit.kind {
+                        RenderUnitKind::Cluster {
+                            first_scalar_len, ..
+                        } if self.point >= unit.start + first_scalar_len => {
+                            (row, col) = (next_row, next_col);
+                        }
+                        RenderUnitKind::Decoded(DecodedUnit::Char(ch))
+                            if renders_byte_split(
+                                ch,
+                                options.byte_oriented,
+                                options.utf8_locale,
+                            ) =>
+                        {
+                            for ch in
+                                byte_split_prefix(ch, self.point - unit.start, options.output_meta)
+                                    .chars()
+                            {
+                                let (added, next) = advance_cell(col, char_width(ch), columns);
+                                row += added;
+                                col = next;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                point = Some((row, col));
+                if !full {
+                    break;
+                }
+            }
+            (row, col) = (next_row, next_col);
+        }
+        let (point_row, point_col) = point.unwrap_or((row, col));
+        (row, point_row, point_col)
     }
 
     pub(crate) fn horizontal_line(
@@ -763,49 +737,13 @@ impl DisplayBuffer<'_> {
         highlights: &[HighlightSpan],
     ) -> crate::display::horizontal::DisplayLine {
         let mut line = crate::display::horizontal::DisplayLine::default();
-        let units = self.render_units(options.clone());
-        let region = snap_region_to_units(self.line.region(mark, options.active_region), &units);
-        let mut highlight_index = 0;
-        let mut current_highlight = None;
-        let mut region_active = false;
-        for unit in &units {
+        self.walk_styled(mark, &options, highlights, |part| {
+            let unit = match part {
+                DisplayPart::Hidden(bytes) => return line.push_hidden(bytes_lossless(bytes)),
+                DisplayPart::Unit(unit) => unit,
+            };
             let idx = unit.start;
             let next = unit.end;
-            while highlights
-                .get(highlight_index)
-                .is_some_and(|span| span.end <= idx)
-            {
-                highlight_index += 1;
-            }
-            let highlight = highlights
-                .get(highlight_index)
-                .filter(|span| span.start < next && span.end > idx)
-                .map(|_| highlight_index);
-            if Some(idx) == region.map(|(start, _)| start) {
-                if current_highlight.take().is_some() {
-                    line.push_hidden("\x1b[0m".to_string());
-                }
-                line.push_hidden(bytes_lossless(options.active_region_start.as_ref()));
-                region_active = true;
-            } else if region.is_some_and(|(_, end)| end == idx)
-                || (region_active && idx == self.line.bytes.len())
-            {
-                line.push_hidden(bytes_lossless(options.active_region_end.as_ref()));
-                region_active = false;
-                if let Some(index) = highlight {
-                    line.push_hidden(highlights[index].sgr.clone());
-                    current_highlight = Some(index);
-                }
-            }
-            if !region_active && current_highlight != highlight {
-                if current_highlight.take().is_some() {
-                    line.push_hidden("\x1b[0m".to_string());
-                }
-                if let Some(index) = highlight {
-                    line.push_hidden(highlights[index].sgr.clone());
-                    current_highlight = Some(index);
-                }
-            }
             if idx == self.point {
                 line.point = line.width;
             } else if self.point > idx && self.point < next {
@@ -832,17 +770,11 @@ impl DisplayBuffer<'_> {
             };
             let bytes = next - idx;
             line.push_buffer_cell(display, width, bytes);
-        }
+        });
         if self.point == self.len() {
             line.point = line.width;
         }
         line.point_bytes = self.point;
-        if region.is_some_and(|(_, end)| end == self.len()) {
-            line.push_hidden(bytes_lossless(options.active_region_end.as_ref()));
-        }
-        if current_highlight.is_some() {
-            line.push_hidden("\x1b[0m".to_string());
-        }
         line
     }
 
@@ -853,55 +785,19 @@ impl DisplayBuffer<'_> {
         base_col: usize,
         highlights: &[HighlightSpan],
     ) -> (String, usize) {
-        let units = self.render_units(options.clone());
-        let region = snap_region_to_units(self.line.region(mark, options.active_region), &units);
         let mut out = String::new();
         let mut width = 0;
         let mut point_width = 0;
-        // TAB stops share the `screen_positions` basis: the unwrapped
+        // TAB stops share the `screen_units` basis: the unwrapped
         // absolute column from line start, restarted after each newline.
         let mut tab_col = base_col;
-        let mut highlight_index = 0;
-        let mut current_highlight = None;
-        let mut region_active = false;
-        for unit in &units {
+        self.walk_styled(mark, &options, highlights, |part| {
+            let unit = match part {
+                DisplayPart::Hidden(bytes) => return append_bytes_lossless(&mut out, bytes),
+                DisplayPart::Unit(unit) => unit,
+            };
             let idx = unit.start;
             let next = unit.end;
-            while highlights
-                .get(highlight_index)
-                .is_some_and(|span| span.end <= idx)
-            {
-                highlight_index += 1;
-            }
-            let highlight = highlights
-                .get(highlight_index)
-                .filter(|span| span.start < next && span.end > idx)
-                .map(|_| highlight_index);
-            if Some(idx) == region.map(|(start, _)| start) {
-                if current_highlight.take().is_some() {
-                    out.push_str("\x1b[0m");
-                }
-                append_bytes_lossless(&mut out, options.active_region_start.as_ref());
-                region_active = true;
-            } else if region.is_some_and(|(_, end)| end == idx)
-                || (region_active && idx == self.line.bytes.len())
-            {
-                append_bytes_lossless(&mut out, options.active_region_end.as_ref());
-                region_active = false;
-                if let Some(index) = highlight {
-                    out.push_str(&highlights[index].sgr);
-                    current_highlight = Some(index);
-                }
-            }
-            if !region_active && current_highlight != highlight {
-                if current_highlight.take().is_some() {
-                    out.push_str("\x1b[0m");
-                }
-                if let Some(index) = highlight {
-                    out.push_str(&highlights[index].sgr);
-                    current_highlight = Some(index);
-                }
-            }
             if idx == self.point {
                 point_width = width;
             } else if self.point > idx && self.point < next {
@@ -931,22 +827,16 @@ impl DisplayBuffer<'_> {
                     }
                     if matches!(decoded, DecodedUnit::Char('\n')) {
                         tab_col = 0;
-                        continue;
+                        return;
                     }
                     let w = out[start..].chars().map(char_width).sum::<usize>();
                     width += w;
                     tab_col += w;
                 }
             }
-        }
+        });
         if self.point == self.len() {
             point_width = width;
-        }
-        if region.is_some_and(|(_, end)| end == self.len()) {
-            append_bytes_lossless(&mut out, options.active_region_end.as_ref());
-        }
-        if current_highlight.is_some() {
-            out.push_str("\x1b[0m");
         }
         (out, point_width)
     }
@@ -958,16 +848,7 @@ impl DisplayBuffer<'_> {
         columns: usize,
         options: RenderOptions<'_>,
     ) -> (usize, usize, usize) {
-        let mut point_position = None;
-        let mut total_row = 0;
-        self.walk_screen_positions(prompt_width, columns.max(1), options, |idx, (row, col)| {
-            if point_position.is_none() && idx == self.point {
-                point_position = Some((row, col));
-            }
-            total_row = row;
-        });
-        let (point_row, point_col) = point_position.unwrap_or((0, 0));
-        (total_row, point_row, point_col)
+        self.measure_screen(prompt_width, columns, &options, true)
     }
 }
 

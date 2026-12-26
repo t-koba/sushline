@@ -100,7 +100,7 @@ pub(crate) fn last_line_width(value: &str) -> usize {
 /// Consumes the tail of a terminal escape sequence after the leading ESC.
 /// CSI (`ESC [`) runs to the first `@`..=`~` byte, OSC (`ESC ]`) runs to BEL
 /// or `ESC \`, and any other ESC consumes one following byte when present.
-fn consume_escape_tail(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
+fn consume_escape_tail<I: Iterator<Item = char>>(chars: &mut std::iter::Peekable<I>) {
     match chars.peek().copied() {
         Some('[') => {
             chars.next();
@@ -145,7 +145,7 @@ pub(crate) fn advance_cell(col: usize, width: usize, columns: usize) -> (usize, 
 /// Measures rendered output once, returning terminal rows and whether output
 /// ends exactly at the wrap boundary.
 pub(crate) fn measured_rows_for_output(output: &str, columns: usize) -> (u16, bool) {
-    let metrics = measure_output_with_tab_interval(output, columns, None, 0);
+    let metrics = measure_output_with_tab_interval(output.chars(), columns, None, 0);
     (metrics.rows, metrics.pending_wrap)
 }
 
@@ -155,7 +155,8 @@ pub(crate) fn measured_rows_for_output_with_tab_interval(
     columns: usize,
     tab_interval: usize,
 ) -> (u16, bool) {
-    let metrics = measure_output_with_tab_interval(output, columns, Some(tab_interval.max(1)), 0);
+    let metrics =
+        measure_output_with_tab_interval(output.chars(), columns, Some(tab_interval.max(1)), 0);
     (metrics.rows, metrics.pending_wrap)
 }
 
@@ -165,7 +166,8 @@ pub(crate) fn last_line_width_for_output_with_tab_interval(
     columns: usize,
     tab_interval: usize,
 ) -> usize {
-    measure_output_with_tab_interval(output, columns, Some(tab_interval.max(1)), 0).last_line_width
+    measure_output_with_tab_interval(output.chars(), columns, Some(tab_interval.max(1)), 0)
+        .last_line_width
 }
 
 /// Measures terminal output starting at `start_col` (host-observed origin).
@@ -175,8 +177,12 @@ pub(crate) fn measured_rows_for_output_with_tab_interval_from(
     tab_interval: usize,
     start_col: usize,
 ) -> (u16, bool) {
-    let metrics =
-        measure_output_with_tab_interval(output, columns, Some(tab_interval.max(1)), start_col);
+    let metrics = measure_output_with_tab_interval(
+        output.chars(),
+        columns,
+        Some(tab_interval.max(1)),
+        start_col,
+    );
     (metrics.rows, metrics.pending_wrap)
 }
 
@@ -187,7 +193,36 @@ pub(crate) fn last_line_width_for_output_with_tab_interval_from(
     tab_interval: usize,
     start_col: usize,
 ) -> usize {
-    measure_output_with_tab_interval(output, columns, Some(tab_interval.max(1)), start_col)
+    measure_output_with_tab_interval(
+        output.chars(),
+        columns,
+        Some(tab_interval.max(1)),
+        start_col,
+    )
+    .last_line_width
+}
+
+/// Rows and deferred-wrap flag for a char stream (e.g. chained frame parts)
+/// starting at `start_col`, without concatenating the parts.
+pub(crate) fn measured_rows_for_output_chars_with_tab_interval_from(
+    chars: impl Iterator<Item = char>,
+    columns: usize,
+    tab_interval: usize,
+    start_col: usize,
+) -> (u16, bool) {
+    let metrics =
+        measure_output_with_tab_interval(chars, columns, Some(tab_interval.max(1)), start_col);
+    (metrics.rows, metrics.pending_wrap)
+}
+
+/// Last-line width for a char stream starting at `start_col`.
+pub(crate) fn last_line_width_for_output_chars_with_tab_interval_from(
+    chars: impl Iterator<Item = char>,
+    columns: usize,
+    tab_interval: usize,
+    start_col: usize,
+) -> usize {
+    measure_output_with_tab_interval(chars, columns, Some(tab_interval.max(1)), start_col)
         .last_line_width
 }
 
@@ -199,7 +234,7 @@ struct OutputMetrics {
 }
 
 fn measure_output_with_tab_interval(
-    output: &str,
+    chars: impl Iterator<Item = char>,
     columns: usize,
     tab_interval: Option<usize>,
     start_col: usize,
@@ -209,7 +244,7 @@ fn measure_output_with_tab_interval(
     let mut line_row = 0usize;
     let mut col = start_col.min(columns.saturating_sub(1));
     let mut pending_wrap = false;
-    let mut chars = output.chars().peekable();
+    let mut chars = chars.peekable();
     let mut run = String::new();
     let flush = |run: &mut String,
                  row: &mut usize,
@@ -306,9 +341,39 @@ fn measure_output_with_tab_interval(
 #[cfg(test)]
 mod tests {
     use super::{
+        last_line_width_for_output_chars_with_tab_interval_from,
         last_line_width_for_output_with_tab_interval_from, measured_rows_for_output,
+        measured_rows_for_output_chars_with_tab_interval_from,
         measured_rows_for_output_with_tab_interval_from, text_width, visible_width,
     };
+
+    #[test]
+    fn output_chars_measure_across_part_boundaries() {
+        // An escape tail split across parts consumes exactly as in the
+        // concatenated stream.
+        let split_rows = measured_rows_for_output_chars_with_tab_interval_from(
+            "\x1b".chars().chain("[31mX".chars()),
+            80,
+            8,
+            0,
+        );
+        assert_eq!(
+            split_rows,
+            measured_rows_for_output_with_tab_interval_from("\x1b[31mX", 80, 8, 0)
+        );
+        // A grapheme cluster split across parts stays one cluster.
+        let split_width = last_line_width_for_output_chars_with_tab_interval_from(
+            "e".chars().chain("\u{301}".chars()),
+            80,
+            8,
+            0,
+        );
+        assert_eq!(
+            split_width,
+            last_line_width_for_output_with_tab_interval_from("e\u{301}", 80, 8, 0)
+        );
+        assert_eq!(split_width, 1);
+    }
 
     #[test]
     fn output_metrics_start_at_the_host_observed_column() {

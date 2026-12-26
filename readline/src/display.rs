@@ -19,17 +19,22 @@ use crate::state::{EditorState, RenderedLineHint, SearchDirection};
 use crate::terminal::{TerminalIo, TerminalSize, escape};
 use crate::variables::BoolVariable;
 use crate::width::{
-    last_line_width, last_line_width_for_output_with_tab_interval,
-    last_line_width_for_output_with_tab_interval_from, measured_rows_for_output_with_tab_interval,
-    measured_rows_for_output_with_tab_interval_from, visible_width,
+    last_line_width, last_line_width_for_output_chars_with_tab_interval_from,
+    last_line_width_for_output_with_tab_interval,
+    last_line_width_for_output_with_tab_interval_from,
+    measured_rows_for_output_chars_with_tab_interval_from,
+    measured_rows_for_output_with_tab_interval, measured_rows_for_output_with_tab_interval_from,
+    visible_width,
 };
 use history::HistoryBackend;
 use std::borrow::Cow;
 use std::io;
 
-/// Rendered prompt-plus-buffer frame for wrapped redraws.
-struct PreparedWrappedFrame {
-    output: String,
+/// Rendered prompt-plus-buffer frame for wrapped redraws. The prompt borrows
+/// the caller's rendered prompt text; the buffer text is owned here.
+struct PreparedWrappedFrame<'a> {
+    prompt: &'a str,
+    buffer: String,
     right_prompt: Option<(String, usize)>,
     last_row: usize,
     point_row: usize,
@@ -146,34 +151,43 @@ where
 
     /// Rendered prompt-plus-buffer frame: buffer rendering plus measurement
     /// without terminal writes.
-    fn prepare_wrapped_buffer_frame(
+    fn prepare_wrapped_buffer_frame<'a>(
         &self,
         state: &EditorState,
-        prompt_text: &str,
+        prompt_text: &'a str,
         base: usize,
         columns: usize,
         highlights: &[HighlightSpan],
         display_buffer: DisplayBuffer<'_>,
-    ) -> PreparedWrappedFrame {
+    ) -> PreparedWrappedFrame<'a> {
         let options = self.render_options();
         let (buffer_text, _) =
             display_buffer.render_text(state.mark, options.clone(), base, highlights);
         let (last_row, point_row, point_col) =
             display_buffer.rendered_rows_and_point(base, columns, options);
-        let output = format!("{prompt_text}{buffer_text}");
         let origin = self.origin_column(state);
+        // Measure the prompt and buffer as one char stream: escape tails
+        // and grapheme clusters crossing the seam measure exactly as they
+        // would in the concatenated frame, with no concatenation copy.
         let (measured_rows, ends_at_wrap_boundary) =
-            self.measure_terminal_output_from_origin(&output, columns, origin);
+            measured_rows_for_output_chars_with_tab_interval_from(
+                prompt_text.chars().chain(buffer_text.chars()),
+                columns,
+                self.terminal.tab_stop_interval() as usize,
+                origin,
+            );
         let right_prompt = self.right_prompt_for_frame(
             state,
-            &output,
+            prompt_text,
+            &buffer_text,
             columns,
             origin,
             measured_rows,
             ends_at_wrap_boundary,
         );
         PreparedWrappedFrame {
-            output,
+            prompt: prompt_text,
+            buffer: buffer_text,
             right_prompt,
             last_row,
             point_row,
@@ -188,6 +202,7 @@ where
     fn right_prompt_for_frame(
         &self,
         state: &EditorState,
+        prompt_text: &str,
         output: &str,
         columns: usize,
         origin: usize,
@@ -202,6 +217,7 @@ where
                 .visible_bytes()
                 .iter()
                 .any(|byte| matches!(byte, b'\n' | b'\r'))
+            || prompt_text.contains(['\n', '\r'])
             || output.contains(['\n', '\r'])
             || measured_rows != 0
             || ends_at_wrap_boundary
@@ -226,8 +242,8 @@ where
         let tab_interval = (self.terminal.tab_stop_interval() as usize).max(1);
         let width = last_line_width_for_output_with_tab_interval(&text, columns, tab_interval);
         let column = columns.checked_sub(width.checked_add(1)?)?;
-        let line_end = last_line_width_for_output_with_tab_interval_from(
-            output,
+        let line_end = last_line_width_for_output_chars_with_tab_interval_from(
+            prompt_text.chars().chain(output.chars()),
             columns,
             tab_interval,
             origin,
@@ -240,10 +256,12 @@ where
     fn emit_wrapped_buffer_frame(
         &mut self,
         state: &mut EditorState,
-        frame: &PreparedWrappedFrame,
+        frame: &PreparedWrappedFrame<'_>,
     ) -> io::Result<()> {
         self.terminal
-            .write_bytes(&rendered_string_to_bytes(&frame.output))?;
+            .write_bytes(&rendered_string_to_bytes(frame.prompt))?;
+        self.terminal
+            .write_bytes(&rendered_string_to_bytes(&frame.buffer))?;
         // At an exact boundary, defer the erase until after the wrap: on a
         // deferred-wrap console the cursor still occupies the final glyph's
         // cell, and erase-to-line-end would clear it. The wrap moves to the

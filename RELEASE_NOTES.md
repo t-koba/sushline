@@ -15,7 +15,7 @@
 ## Editing and completion
 
 - Redisplay uses less temporary memory on long lines by processing characters
-  as it renders them.
+  as it renders them, including byte-oriented and octal output.
 - `forward-byte` and `backward-byte` reverse direction for negative counts
   and ring once if the requested movement goes past either end.
   `next-screen-line` and `previous-screen-line` move by one terminal width

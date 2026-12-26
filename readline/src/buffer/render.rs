@@ -3,10 +3,7 @@
 //! This module owns conversion from buffer bytes to display strings and point
 //! widths, including control-character and meta-byte display semantics.
 
-use super::{
-    DecodedUnit, LineBuffer, decoded_units, private_byte_char, private_byte_value,
-    utf8_sequence_len,
-};
+use super::{DecodedUnit, LineBuffer, decoded_units, private_byte_char, private_byte_value};
 use crate::hooks::{HighlightSpan, is_valid_sgr};
 use crate::width::{advance_cell, char_width, cluster_width, visible_width};
 use std::borrow::Cow;
@@ -55,13 +52,6 @@ pub(crate) const RAW_BYTE_MARKER: char = '\u{200b}';
 fn push_raw_byte_text(out: &mut String, byte: u8) {
     out.push(RAW_BYTE_MARKER);
     out.push(private_byte_char(byte));
-}
-
-/// The rendered text of a raw byte: the marker and the byte's placeholder.
-fn raw_byte_text(byte: u8) -> String {
-    let mut out = String::new();
-    push_raw_byte_text(&mut out, byte);
-    out
 }
 
 /// Genuine text with the raw-byte marker escaped.
@@ -144,7 +134,9 @@ pub(crate) fn push_display_char(
     // Byte-oriented mode or a non-UTF-8 locale renders constituent bytes;
     // `output-meta` selects raw bytes versus octal notation.
     if renders_byte_split(ch, byte_oriented, utf8_locale) {
-        out.push_str(&byte_split_prefix(ch, ch.len_utf8(), output_meta));
+        for &byte in ch.encode_utf8(&mut [0; 4]).as_bytes() {
+            push_display_raw_byte(out, byte, output_meta);
+        }
         return;
     }
     // GNU expands TAB to spaces up to the next multiple-of-8 tab stop
@@ -176,33 +168,6 @@ fn renders_byte_split(ch: char, byte_oriented: bool, utf8_locale: bool) -> bool 
     !ch.is_ascii() && (byte_oriented || !utf8_locale)
 }
 
-/// Display prefix for the first `prefix_len` bytes of `ch`'s UTF-8 encoding
-/// under byte-split rendering. The caller guarantees the byte-split case and
-/// `prefix_len <= ch.len_utf8()`; the full-length prefix is the whole
-/// character's expansion, so rendered bytes never change.
-fn byte_split_prefix(ch: char, prefix_len: usize, output_meta: bool) -> String {
-    let mut buf = [0; 4];
-    let bytes = ch.encode_utf8(&mut buf).as_bytes().to_vec();
-    bytes[..prefix_len.min(bytes.len())]
-        .iter()
-        .map(|byte| {
-            if output_meta {
-                raw_byte_text(*byte)
-            } else {
-                format!("\\{byte:03o}")
-            }
-        })
-        .collect()
-}
-
-/// Cell width of a byte-split prefix without changing rendered bytes.
-fn byte_split_prefix_width(ch: char, prefix_len: usize, output_meta: bool) -> usize {
-    byte_split_prefix(ch, prefix_len, output_meta)
-        .chars()
-        .map(char_width)
-        .sum()
-}
-
 /// Appends bytes as rendered text.
 ///
 /// A byte that is not a character is written as the marker and the byte's
@@ -213,7 +178,7 @@ pub(crate) fn append_bytes_lossless(out: &mut String, bytes: &[u8]) {
         if byte.is_ascii() {
             out.push(*byte as char);
         } else {
-            out.push_str(&raw_byte_text(*byte));
+            push_raw_byte_text(out, *byte);
         }
     }
 }
@@ -256,10 +221,8 @@ pub(crate) const SEARCH_TAB_CORRECTIONS: usize = 3;
 pub(crate) fn display_search_query_bytes(bytes: &[u8], start_col: usize) -> (String, usize) {
     let mut out = String::new();
     let mut col = start_col;
-    let mut idx = 0;
-    while idx < bytes.len() {
-        let first = bytes[idx];
-        if first == b'\t' {
+    for (_, _, unit) in decoded_units(bytes) {
+        if unit == DecodedUnit::Char('\t') {
             // Bash 5.3 / Readline 8.3 PTY evidence: the quoted TAB in a
             // search query is written raw, followed by exactly three CSI-C
             // moves whatever column it starts at. The terminal expands the
@@ -268,27 +231,14 @@ pub(crate) fn display_search_query_bytes(bytes: &[u8], start_col: usize) -> (Str
             out.push('\t');
             out.push_str(SEARCH_TAB_CORRECTION);
             col += tab_expansion(col).len() + SEARCH_TAB_CORRECTIONS;
-            idx += 1;
             continue;
         }
-        let needed = utf8_sequence_len(first);
-        let piece = if needed > 1
-            && idx + needed <= bytes.len()
-            && let Ok(text) = std::str::from_utf8(&bytes[idx..idx + needed])
-            && let Some(ch) = text.chars().next()
-        {
-            idx += needed;
-            display_char(ch, false, false, true, col)
-        } else {
-            idx += 1;
-            if first.is_ascii() {
-                display_char(first as char, false, false, true, col)
-            } else {
-                raw_byte_text(first)
-            }
-        };
-        col += visible_width(&piece);
-        out.push_str(&piece);
+        let start = out.len();
+        match unit {
+            DecodedUnit::Char(ch) => push_display_char(&mut out, ch, false, false, true, col),
+            DecodedUnit::Raw(byte) => push_raw_byte_text(&mut out, byte),
+        }
+        col += visible_width(&out[start..]);
     }
     (out, col - start_col)
 }
@@ -489,7 +439,9 @@ impl RenderUnit<'_> {
             RenderUnitKind::Decoded(DecodedUnit::Char(ch))
                 if renders_byte_split(*ch, options.byte_oriented, options.utf8_locale) =>
             {
-                byte_split_prefix_width(*ch, point - self.start, options.output_meta)
+                // Each non-ASCII byte is one placeholder cell (the marker
+                // adds none), or a backslash followed by three octal digits.
+                (point - self.start) * if options.output_meta { 1 } else { 4 }
             }
             RenderUnitKind::Decoded(_) => 0,
         }
@@ -699,21 +651,10 @@ impl DisplayBuffer<'_> {
                         } if self.point >= unit.start + first_scalar_len => {
                             (row, col) = (next_row, next_col);
                         }
-                        RenderUnitKind::Decoded(DecodedUnit::Char(ch))
-                            if renders_byte_split(
-                                ch,
-                                options.byte_oriented,
-                                options.utf8_locale,
-                            ) =>
-                        {
-                            for ch in
-                                byte_split_prefix(ch, self.point - unit.start, options.output_meta)
-                                    .chars()
-                            {
-                                let (added, next) = advance_cell(col, char_width(ch), columns);
-                                row += added;
-                                col = next;
-                            }
+                        RenderUnitKind::Decoded(_) => {
+                            let cells = col + unit.point_offset(self.point, options);
+                            row += cells / columns;
+                            col = cells % columns;
                         }
                         _ => {}
                     }
@@ -902,7 +843,7 @@ mod tests {
     #[test]
     fn search_query_invalid_byte_keeps_its_lossless_representation() {
         let (rendered, columns) = display_search_query_bytes(b"a\xff\x1b", 0);
-        assert_eq!(rendered, format!("a{}^[", raw_byte_text(0xff)));
+        assert_eq!(rendered, format!("a{}^[", display_raw_byte(0xff, true)));
         assert_eq!(columns, 4);
         assert_eq!(
             rendered_string_to_bytes(&rendered),

@@ -682,7 +682,10 @@ impl<'a> BindApi<'a> {
 
     fn print_reusable_keymap(&self) -> String {
         let mut lines = Vec::new();
-        for command in bind_function_names(self.vi_registers_enabled()) {
+        for command in bind_function_names(self.vi_registers_enabled())
+            .iter()
+            .copied()
+        {
             let sequences = self
                 .keymap
                 .bindings_for_command_name_in_map(&self.target_map, command);
@@ -712,7 +715,10 @@ impl<'a> BindApi<'a> {
 
     fn print_functions(&self) -> String {
         let mut lines = Vec::new();
-        for command in bind_function_names(self.vi_registers_enabled()) {
+        for command in bind_function_names(self.vi_registers_enabled())
+            .iter()
+            .copied()
+        {
             lines.push(self.function_binding_line(command, FunctionLineKind::Print));
         }
         // GNU `bind -P` begins its listing with a blank line.

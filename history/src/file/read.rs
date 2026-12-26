@@ -268,7 +268,7 @@ impl History {
             HistoryHomeUnsetPolicy::CurrentDirectory,
         ) {
             let file = fs::File::open(path)?;
-            self.load_blocks_default(file, max_entries)?;
+            self.load_selection(file, None, max_entries, None)?;
         }
         Ok(())
     }
@@ -294,7 +294,7 @@ impl History {
         )
     }
 
-    /// Load file.
+    /// Import a history file. A read error leaves the history unchanged.
     ///
     /// When the stored [`Self::write_timestamps`] knob is set and the first
     /// physical line of the file is a marker-plus-digits record for the
@@ -313,7 +313,7 @@ impl History {
         max_entries: Option<usize>,
     ) -> io::Result<()> {
         let file = fs::File::open(path)?;
-        self.load_blocks_default(file, max_entries)
+        self.load_selection(file, None, max_entries, None)
     }
 
     /// Load file with a multiline policy.
@@ -359,57 +359,7 @@ impl History {
         max_entries: Option<usize>,
         options: HistoryReadOptions,
     ) -> io::Result<()> {
-        let mut file = fs::File::open(path)?;
-        let leading = probe_leading_timestamped(
-            &mut file,
-            options.write_timestamps,
-            options.timestamp_marker,
-        )?;
-        let ml_after = self.transitioned_counter(options.write_timestamps, leading);
-        if options.multiline == HistoryMultiline::PerLine {
-            let (records, total_records, _) =
-                match effective_retained_limit(max_entries, self.max_entries) {
-                    Some(limit) => read_history_suffix(
-                        file,
-                        limit,
-                        options.nul_policy,
-                        options.timestamp_marker,
-                    )?,
-                    None => {
-                        let (records, _) = read_history_records(file, options)?;
-                        let total_records = records.len();
-                        (records, total_records, false)
-                    }
-                };
-            let initial_len = self.entries.len();
-            self.account_omitted_import(initial_len, total_records, records.len(), max_entries);
-            self.import_records(records, max_entries);
-            self.multiline_entries = ml_after;
-            return Ok(());
-        }
-        if let Some(limit) = effective_retained_limit(max_entries, self.max_entries) {
-            // Capped explicit Joined: peek already done above, so stream the
-            // suffix without a second transition check. The suffix bound is
-            // the effective retained limit (call cap intersect stifle), while
-            // `max_entries` stays the call cap for omit accounting and the
-            // final trim.
-            self.load_joined_suffix_capped(
-                file,
-                limit,
-                options.nul_policy,
-                options.timestamp_marker,
-                max_entries,
-            )?;
-            self.multiline_entries = ml_after;
-            return Ok(());
-        }
-        // Uncapped explicit Joined loads stream grouping without retaining
-        // physical blocks alongside the grouped entries.
-        let (records, _, _, leading_unmarked) =
-            read_history_joined(file, None, options.nul_policy, options.timestamp_marker)?;
-        self.import_joined_records(records, leading_unmarked, max_entries);
-        self.multiline_entries = ml_after;
-        Ok(())
+        self.load_selection(fs::File::open(path)?, None, max_entries, Some(options))
     }
 
     /// Load file range.
@@ -427,7 +377,7 @@ impl History {
         to: Option<usize>,
         max_entries: Option<usize>,
     ) -> io::Result<()> {
-        self.load_range(fs::File::open(path)?, from, to, max_entries, None)
+        self.load_selection(fs::File::open(path)?, Some((from, to)), max_entries, None)
     }
 
     /// Load file range with a multiline policy.
@@ -478,14 +428,20 @@ impl History {
         max_entries: Option<usize>,
         options: HistoryReadOptions,
     ) -> io::Result<()> {
-        self.load_range(fs::File::open(path)?, from, to, max_entries, Some(options))
+        self.load_selection(
+            fs::File::open(path)?,
+            Some((from, to)),
+            max_entries,
+            Some(options),
+        )
     }
 
-    fn load_range(
+    // Stage the retained records before mutating resident history. Joined
+    // full-file and range scans differ in how they handle blank lines.
+    fn load_selection(
         &mut self,
         mut file: fs::File,
-        from: usize,
-        to: Option<usize>,
+        range: Option<(usize, Option<usize>)>,
         max_entries: Option<usize>,
         explicit: Option<HistoryReadOptions>,
     ) -> io::Result<()> {
@@ -501,6 +457,7 @@ impl History {
             options.timestamp_marker,
         )?;
         let ml_after = self.transitioned_counter(options.write_timestamps, leading);
+        let (from, to) = range.unwrap_or((0, None));
         let gnu_edge = options.range_policy == HistoryRangePolicy::GnuReadline83
             && to.is_some_and(|to| to <= from);
         let count = if gnu_edge { 1 } else { range_count(from, to) };
@@ -513,9 +470,19 @@ impl History {
         let retain = effective_retained_limit(max_entries, self.max_entries);
         match options.multiline {
             HistoryMultiline::Joined => {
-                let (records, total, first_unmarked) = read_history_range_joined_stream(
-                    file, from, count, limit, retain, options, gnu_edge,
-                )?;
+                let (records, total, first_unmarked) = if range.is_some() {
+                    read_history_range_joined_stream(
+                        file, from, count, limit, retain, options, gnu_edge,
+                    )?
+                } else {
+                    let (records, total, _, first_unmarked) = read_history_joined(
+                        file,
+                        retain,
+                        options.nul_policy,
+                        options.timestamp_marker,
+                    )?;
+                    (records, total, first_unmarked)
+                };
                 if let Some(cap) = retain {
                     self.import_joined_suffix(records, total, first_unmarked, cap, max_entries);
                 } else {
@@ -523,9 +490,8 @@ impl History {
                 }
             }
             HistoryMultiline::PerLine => {
-                let (records, total) = read_history_range_per_line_stream(
-                    file, from, limit, retain, options, gnu_edge,
-                )?;
+                let (records, total) =
+                    read_history_per_line_stream(file, from, limit, retain, options, gnu_edge)?;
                 if total > records.len() {
                     self.account_omitted_import(
                         self.entries.len(),
@@ -661,92 +627,6 @@ impl History {
             })?;
         self.restore_offset(position);
         Ok(saw_timestamped)
-    }
-
-    /// Stream a capped Joined load, retaining only the last `limit` grouped entries.
-    ///
-    /// The retained suffix, totals, detection and merge flags match the
-    /// full-parse Joined load below; only memory is bounded. `max_entries` is
-    /// the caller's cap, reused for omit accounting and the final trim.
-    /// Stream a capped Joined suffix without touching the multiline counter.
-    ///
-    /// Callers peek the file-leading marker first and assign the
-    /// post-transition counter on success, so the streaming retention here
-    /// stays untouched by the transition.
-    fn load_joined_suffix_capped(
-        &mut self,
-        file: fs::File,
-        limit: usize,
-        nul_policy: HistoryNulPolicy,
-        timestamp_marker: Option<u8>,
-        max_entries: Option<usize>,
-    ) -> io::Result<()> {
-        let (records, total, _, first_full_unmarked) =
-            read_history_joined(file, Some(limit), nul_policy, timestamp_marker)?;
-        self.import_joined_suffix(records, total, first_full_unmarked, limit, max_entries);
-        Ok(())
-    }
-
-    /// Capped default load without materializing the file.
-    ///
-    /// The post-transition counter selects the streaming reader: Joined when
-    /// nonzero, otherwise PerLine. The file-leading peek runs before either
-    /// reader, so the transition never breaks streaming retention; the
-    /// counter is assigned the post-transition value on success.
-    fn load_blocks_default_capped(
-        &mut self,
-        file: fs::File,
-        limit: usize,
-        max_entries: Option<usize>,
-    ) -> io::Result<()> {
-        let marker = self.effective_read_marker();
-        let mut file = file;
-        let leading = probe_leading_timestamped(&mut file, self.write_timestamps, marker)?;
-        let ml_after = self.transitioned_counter(self.write_timestamps, leading);
-        if ml_after != 0 {
-            self.load_joined_suffix_capped(
-                file,
-                limit,
-                HistoryNulPolicy::Preserve,
-                marker,
-                max_entries,
-            )?;
-            self.multiline_entries = ml_after;
-            return Ok(());
-        }
-        let (records, total_records, _) =
-            read_history_suffix(file, limit, HistoryNulPolicy::Preserve, marker)?;
-        let initial_len = self.entries.len();
-        self.account_omitted_import(initial_len, total_records, records.len(), max_entries);
-        self.import_records(records, max_entries);
-        self.multiline_entries = ml_after;
-        Ok(())
-    }
-
-    fn load_blocks_default(
-        &mut self,
-        file: fs::File,
-        max_entries: Option<usize>,
-    ) -> io::Result<()> {
-        if let Some(limit) = effective_retained_limit(max_entries, self.max_entries) {
-            return self.load_blocks_default_capped(file, limit, max_entries);
-        }
-        // Uncapped default loads stream without materializing physical blocks:
-        // the post-transition counter selects the streaming reader up front.
-        let marker = self.effective_read_marker();
-        let mut file = file;
-        let leading = probe_leading_timestamped(&mut file, self.write_timestamps, marker)?;
-        let ml_after = self.transitioned_counter(self.write_timestamps, leading);
-        if ml_after != 0 {
-            let (records, _, _, first_full_unmarked) =
-                read_history_joined(file, None, HistoryNulPolicy::Preserve, marker)?;
-            self.import_joined_records(records, first_full_unmarked, max_entries);
-            self.multiline_entries = ml_after;
-            return Ok(());
-        }
-        let _ = self.import_per_line_file(file, HistoryNulPolicy::Preserve, marker)?;
-        self.multiline_entries = ml_after;
-        Ok(())
     }
 }
 
@@ -920,38 +800,6 @@ fn scan_history_lines(
     Ok(saw_timestamped)
 }
 
-/// Retain entries rather than physical lines: blanks do not consume a slot or
-/// timestamp carrier eligibility. Allocate only as commands arrive, even when
-/// the caller supplies a very large limit. Mutation still happens via import.
-fn read_history_suffix(
-    file: fs::File,
-    limit: usize,
-    nul_policy: HistoryNulPolicy,
-    timestamp_marker: Option<u8>,
-) -> io::Result<(Vec<HistoryFileRecord>, usize, bool)> {
-    let mut suffix = VecDeque::new();
-    let mut total_records = 0usize;
-    let mut pending_timestamp = None;
-    let saw_timestamped = scan_history_lines(file, nul_policy, timestamp_marker, |line| {
-        match line {
-            HistoryLine::Timestamp(timestamp) => {
-                pending_timestamp = Some(if limit == 0 { Vec::new() } else { timestamp });
-            }
-            HistoryLine::Command(line) if !line.is_empty() => {
-                total_records = total_records.saturating_add(1);
-                retain_history_suffix(&mut suffix, line, pending_timestamp.take(), limit);
-            }
-            HistoryLine::Command(_) => {}
-        }
-        true
-    })?;
-    let mut records: Vec<HistoryFileRecord> = suffix.into_iter().collect();
-    fill_missing_timestamps(&mut records, timestamp_marker);
-    Ok((records, total_records, saw_timestamped))
-}
-
-/// Keep only the capped suffix and one incrementally joined block. A plain
-/// block may start with an empty line; timestamped blocks need a carrier first.
 // A buffer fits when it holds at most four times the record it would carry,
 // with a 1 KiB floor so tiny records still recycle their small scan
 // allocations without churn. A 1 MiB record keeps its ~2 MiB scan buffer
@@ -1160,7 +1008,7 @@ pub(super) fn read_history_joined(
 /// stop. `retain` is the effective retained limit (`Some` for capped suffix
 /// retention, `None` for unbounded). Only the retained suffix plus one scan
 /// line is held; `total` counts all selected entries for omit accounting.
-fn read_history_range_per_line_stream(
+fn read_history_per_line_stream(
     file: fs::File,
     from: usize,
     range_end: Option<usize>,
@@ -1296,7 +1144,7 @@ fn flush_range_joined_block(
 /// Stream a Joined range without materializing physical blocks.
 ///
 /// The selection and retention parameters mirror
-/// `read_history_range_per_line_stream`, with `first_unmarked` reporting
+/// `read_history_per_line_stream`, with `first_unmarked` reporting
 /// whether the first grouped entry overall came from the undelimited leading
 /// block (for continuation-merge accounting). Only the retained suffix plus
 /// one in-progress joined block is held.

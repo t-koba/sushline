@@ -932,9 +932,19 @@ fn stifled_full_and_range_imports_preserve_absolute_event_numbers() {
 }
 
 #[test]
-fn capped_load_errors_do_not_mutate_history() {
+fn load_errors_do_not_mutate_history() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("history");
+    fs::write(&path, b"one\ntwo\nthree\n").unwrap();
+    let mut history = seeded_history(None, 1);
+    let before = history.clone();
+    FAIL_READ_AFTER_LINES.with(|fail| fail.set(Some(2)));
+    assert_eq!(
+        history.load_file(&path, None).unwrap_err().to_string(),
+        "injected read error"
+    );
+    assert_same_history(&history, &before);
+
     for multiline in [HistoryMultiline::PerLine, HistoryMultiline::Joined] {
         for cap in [0, 1, 10, usize::MAX] {
             let mut history = seeded_history(Some(3), 7);

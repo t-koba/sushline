@@ -259,7 +259,7 @@ impl EditorState {
         self.record_change(self.buffer.point(), deleted, Vec::new());
     }
 
-    fn record_change(&mut self, start: usize, deleted: Vec<u8>, inserted: Vec<u8>) {
+    pub(super) fn record_change(&mut self, start: usize, deleted: Vec<u8>, inserted: Vec<u8>) {
         if !deleted.is_empty() || !inserted.is_empty() {
             self.undo.undo_stack.push(UndoRecord {
                 start,

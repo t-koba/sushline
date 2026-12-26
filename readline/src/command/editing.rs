@@ -42,7 +42,19 @@ where
                     return Ok(EditorOutcome::Eof);
                 }
                 let bytewise = self.char_motion_is_bytewise();
-                let changed = if let Some(arg) = state.take_numeric_arg() {
+                let argument = state.take_numeric_arg();
+                let changed = if !forward
+                    && argument.unwrap_or(1) > 0
+                    && !state.overwrite_tracking
+                    && state.overwrite_mode
+                    && state.buffer.point() < state.buffer.len_bytes()
+                {
+                    state.blank_previous_units(
+                        argument.map(|n| n as u32),
+                        bytewise,
+                        self.kill_append_allowed(),
+                    )
+                } else if let Some(arg) = argument {
                     if arg != 0 {
                         self.delete_chars_with_numeric_argument(state, arg, forward)?;
                         return Ok(EditorOutcome::Continue);
@@ -55,19 +67,15 @@ where
                 } else if !forward && state.overwrite_tracking {
                     state.record_undo();
                     state.undo_overwrite_step()
-                } else if !forward
-                    && state.overwrite_mode
-                    && state.buffer.point() < state.buffer.len_bytes()
-                {
-                    state.record_undo();
-                    state.replace_previous_unit_with_space(bytewise)
                 } else {
                     state.delete_unit(forward, bytewise)
                 };
                 if !changed {
                     self.ding()?;
                 }
-                state.after_non_kill_command();
+                if argument.unwrap_or(0) == 0 {
+                    state.after_non_kill_command();
+                }
                 Ok(EditorOutcome::Continue)
             }
             EditCommand::CapitalizeWord | EditCommand::DowncaseWord | EditCommand::UpcaseWord => {

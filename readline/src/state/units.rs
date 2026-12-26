@@ -75,18 +75,31 @@ impl EditorState {
         (deleted, complete)
     }
 
-    /// Replace the unit before point with a space, leaving point on the space.
-    pub(crate) fn replace_previous_unit_with_space(&mut self, bytewise: bool) -> bool {
-        if !bytewise {
-            return self.buffer.backward_replace_char_with_space();
+    /// Interior overwrite Backspace leaves blanks. An explicit count also
+    /// kills the original text. Only blank units that actually exist.
+    pub(crate) fn blank_previous_units(
+        &mut self,
+        argument: Option<u32>,
+        bytewise: bool,
+        append: bool,
+    ) -> bool {
+        self.commit_pending_undo();
+        let end = self.buffer.point();
+        let count = argument.unwrap_or(1);
+        let mut units = 0;
+        while units < count && self.move_backward_unit(bytewise) {
+            units += 1;
         }
-        let point = self.buffer.point();
-        if point == 0 {
-            return false;
+        let start = self.buffer.point();
+        let deleted = self.buffer.range_bytes(start, end);
+        let spaces = vec![b' '; units as usize];
+        self.buffer.replace_range_bytes(start, end, &spaces);
+        self.buffer.set_point(start);
+        if argument.is_some() {
+            self.push_kill(deleted.clone(), super::KillDirection::Backward, append);
         }
-        self.buffer.replace_range_bytes(point - 1, point, b" ");
-        self.buffer.set_point(point - 1);
-        true
+        self.record_change(start, deleted, spaces);
+        units == count
     }
 
     /// Move point back one unit when text ends at point, as vi command mode

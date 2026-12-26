@@ -38,6 +38,9 @@ the oracle covers selected syntax and value cases, not general CRLF behavior. Se
 [editing](readline/tests/oracle/editing.rs), [inputrc](readline/tests/oracle/inputrc.rs), and
 [binding tests](readline/tests/bind.rs).
 
+In Emacs overwrite mode, counted Backspace inside the line blanks only the
+characters available before the cursor, even if GNU would pad beyond them.
+
 When recording a keyboard macro, consecutive ASCII self-inserts in one input batch group
 as GNU typeahead (only the first is recorded). Separately delivered keys, quoted input and
 non-ASCII bytes remain distinct so replay cannot truncate a multibyte character.

@@ -357,6 +357,16 @@ fn negative_arguments_match_readline_line_kill_case_and_transpose_rules() {
 #[test]
 fn overwrite_mode_argument_and_backspace_matches_gnu_boundaries() {
     for (name, keys, expected) in [
+        (
+            "counted backspace and yank",
+            b"abcd\x02\x0f\x1b2\x7f\x19\r".as_slice(),
+            "abc  d",
+        ),
+        (
+            "undo blank over blank",
+            b"a  bc\x01\x06\x06\x0f\x7f\x1fX\r".as_slice(),
+            "a Xbc",
+        ),
         ("undo past end", b"a\x01\x0fXYZ\x1f\r".as_slice(), "XY"),
         (
             "undo counted replacement",

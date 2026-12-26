@@ -17,7 +17,8 @@
   the previous one.
 - In Emacs overwrite mode, undo reverses the last key and restores the
   starting cursor position, even past the end of the line. A counted replacement
-  undoes as one command. Ctrl-V quotes one key, so it can undo together
+  undoes as one command. Counted Backspace inside the line leaves spaces
+  and saves the replaced text for yank. Ctrl-V can undo together
   with surrounding typing. A multi-byte paste starts its own undo group.
 - Character-limited reads no longer recount the entire line after every
   character typed at the end.

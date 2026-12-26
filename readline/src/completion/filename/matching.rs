@@ -137,112 +137,16 @@ fn completion_tolower_byte(byte: u8) -> u8 {
     byte.to_ascii_lowercase()
 }
 
-trait GlobUnit: Copy + PartialEq {
-    const ESCAPE: Self;
-    const STAR: Self;
-    const ANY: Self;
-    const OPEN_CLASS: Self;
-
-    fn match_class(pattern_after_open: &[Self], value: Self) -> Option<(bool, &[Self])>;
-}
-
-impl GlobUnit for char {
-    const ESCAPE: Self = '\\';
-    const STAR: Self = '*';
-    const ANY: Self = '?';
-    const OPEN_CLASS: Self = '[';
-
-    fn match_class(pattern_after_open: &[Self], value: Self) -> Option<(bool, &[Self])> {
-        match_bracket_class(pattern_after_open, value)
-    }
-}
-
-impl GlobUnit for u8 {
-    const ESCAPE: Self = b'\\';
-    const STAR: Self = b'*';
-    const ANY: Self = b'?';
-    const OPEN_CLASS: Self = b'[';
-
-    fn match_class(pattern_after_open: &[Self], value: Self) -> Option<(bool, &[Self])> {
-        match_bracket_class_bytes(pattern_after_open, value)
-    }
-}
-
-fn glob_match_units<T: GlobUnit>(pattern: &[T], value: &[T]) -> bool {
-    // Extend only the latest `*` on a mismatch instead of branching across
-    // every possible split of multiple stars.
-    let (mut pattern_index, mut value_index) = (0, 0);
-    let mut last_star = None;
-
-    while value_index < value.len() {
-        if pattern.get(pattern_index) == Some(&T::STAR) {
-            pattern_index += 1;
-            while pattern.get(pattern_index) == Some(&T::STAR) {
-                pattern_index += 1;
-            }
-            last_star = Some((pattern_index, value_index));
-            continue;
-        }
-
-        if pattern_index < pattern.len() {
-            let unit = pattern[pattern_index];
-            let (matches, next_pattern_index) = if unit == T::ESCAPE {
-                match pattern.get(pattern_index + 1) {
-                    Some(&escaped) => (escaped == value[value_index], pattern_index + 2),
-                    None => (value[value_index] == T::ESCAPE, pattern_index + 1),
-                }
-            } else if unit == T::ANY {
-                (true, pattern_index + 1)
-            } else if unit == T::OPEN_CLASS {
-                let after_open = &pattern[pattern_index + 1..];
-                if let Some((class_matches, after_class)) =
-                    T::match_class(after_open, value[value_index])
-                {
-                    let consumed = after_open.len() - after_class.len();
-                    (class_matches, pattern_index + 1 + consumed)
-                } else {
-                    (value[value_index] == T::OPEN_CLASS, pattern_index + 1)
-                }
-            } else {
-                (unit == value[value_index], pattern_index + 1)
-            };
-            if matches {
-                pattern_index = next_pattern_index;
-                value_index += 1;
-                continue;
-            }
-        }
-
-        if let Some((star_pattern_index, star_value_index)) = last_star
-            && star_value_index < value.len()
-        {
-            value_index = star_value_index + 1;
-            pattern_index = star_pattern_index;
-            last_star = Some((star_pattern_index, value_index));
-        } else {
-            return false;
-        }
-    }
-
-    while pattern.get(pattern_index) == Some(&T::STAR) {
-        pattern_index += 1;
-    }
-    pattern_index == pattern.len()
-}
-
 pub(crate) fn glob_match(pattern: &str, value: &str) -> bool {
-    let pattern: Vec<_> = pattern.chars().collect();
-    let value: Vec<_> = value.chars().collect();
-    glob_match_units(&pattern, &value)
+    glob_match_units(pattern.as_bytes(), value.as_bytes(), true)
 }
 
-#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) fn glob_match_bytes(pattern: &[u8], value: &[u8]) -> bool {
-    glob_match_units(pattern, value)
+    glob_match_units(pattern, value, false)
 }
 
 pub(crate) fn glob_match_filename_bytes(pattern: &[u8], value: &[u8], utf8_locale: bool) -> bool {
-    // Use character matching for valid UTF-8 patterns and names in UTF-8 locales.
+    // A single invalid unit switches the entire match to raw bytes.
     if utf8_locale
         && let (Ok(pattern), Ok(value)) = (std::str::from_utf8(pattern), std::str::from_utf8(value))
     {
@@ -251,167 +155,112 @@ pub(crate) fn glob_match_filename_bytes(pattern: &[u8], value: &[u8], utf8_local
     glob_match_bytes(pattern, value)
 }
 
-#[cfg_attr(not(unix), allow(dead_code))]
-fn match_bracket_class_bytes(pattern_after_open: &[u8], value: u8) -> Option<(bool, &[u8])> {
-    let mut idx = 0;
-    let mut negated = false;
-    if matches!(pattern_after_open.first(), Some(b'!' | b'^')) {
-        negated = true;
-        idx += 1;
+// Glob syntax is ASCII in either mode. Only literals, ranges and the amount
+// consumed by a wildcard depend on how we read the next unit.
+fn split_unit(bytes: &[u8], utf8: bool) -> Option<(char, &[u8])> {
+    let (&first, rest) = bytes.split_first()?;
+    if !utf8 || first.is_ascii() {
+        return Some((char::from(first), rest));
+    }
+    let (ch, width) = decode_utf8_scalar(bytes, 0)?;
+    Some((ch, &bytes[width..]))
+}
+
+fn glob_match_units(mut pattern: &[u8], mut value: &[u8], utf8: bool) -> bool {
+    let mut last_star = None;
+    while let Some((ch, tail)) = split_unit(value, utf8) {
+        if pattern.starts_with(b"*") {
+            while let Some(rest) = pattern.strip_prefix(b"*") {
+                pattern = rest;
+            }
+            if pattern.is_empty() {
+                return true;
+            }
+            last_star = Some((pattern, value));
+        }
+        let matched = match pattern {
+            [b'?', rest @ ..] => Some(rest),
+            [b'[', rest @ ..] => {
+                let (matches, after) =
+                    match_bracket_class(rest, ch, utf8).unwrap_or((ch == '[', rest));
+                matches.then_some(after)
+            }
+            _ => {
+                let literal = pattern
+                    .strip_prefix(b"\\")
+                    .filter(|rest| !rest.is_empty())
+                    .unwrap_or(pattern);
+                split_unit(literal, utf8).and_then(|(unit, rest)| (unit == ch).then_some(rest))
+            }
+        };
+        if let Some(rest) = matched {
+            pattern = rest;
+            value = tail;
+        } else if let Some((retry, start)) = last_star {
+            // Extend only the most recent star by one complete unit.
+            pattern = retry;
+            value = split_unit(start, utf8).unwrap().1;
+            last_star = Some((pattern, value));
+        } else {
+            return false;
+        }
+    }
+    pattern.iter().all(|&byte| byte == b'*')
+}
+
+fn match_bracket_class(mut pattern: &[u8], value: char, utf8: bool) -> Option<(bool, &[u8])> {
+    let negated = matches!(pattern.first(), Some(b'!' | b'^'));
+    if negated {
+        pattern = &pattern[1..];
     }
     let mut matched = false;
     let mut saw_member = false;
-    while idx < pattern_after_open.len() {
-        let ch = pattern_after_open[idx];
-        if ch == b'\\'
-            && idx + 1 < pattern_after_open.len()
-            && matches!(pattern_after_open[idx + 1], b'[' | b']')
-        {
-            saw_member = true;
-            matched |= pattern_after_open[idx + 1] == value;
-            idx += 2;
-            continue;
-        }
-        if ch == b']' && saw_member {
-            return Some((matched != negated, &pattern_after_open[idx + 1..]));
-        }
-        if ch == b'['
-            && pattern_after_open.get(idx + 1) == Some(&b':')
-            && let Some((class_matched, next_idx)) =
-                match_posix_character_class_bytes(pattern_after_open, idx, value)
-        {
-            saw_member = true;
-            matched |= class_matched;
-            idx = next_idx;
-            continue;
+    while let Some((ch, rest)) = split_unit(pattern, utf8) {
+        if ch == ']' && saw_member {
+            return Some((matched != negated, rest));
         }
         saw_member = true;
-        if idx + 2 < pattern_after_open.len()
-            && pattern_after_open[idx + 1] == b'-'
-            && pattern_after_open[idx + 2] != b']'
+        if ch == '\\' && matches!(rest.first(), Some(b'[' | b']')) {
+            matched |= char::from(rest[0]) == value;
+            pattern = &rest[1..];
+        } else if let Some(class) = pattern.strip_prefix(b"[:")
+            && let Some(end) = class.windows(2).position(|pair| pair == b":]")
+            && let Some(hit) = match_posix_character_class(&class[..end], value, utf8)
         {
-            let end = pattern_after_open[idx + 2];
-            matched |= ch <= value && value <= end;
-            idx += 3;
+            matched |= hit;
+            pattern = &class[end + 2..];
+        } else if let Some(range) = rest.strip_prefix(b"-")
+            && let Some((end, after)) = split_unit(range, utf8)
+            && end != ']'
+        {
+            matched |= (ch..=end).contains(&value);
+            pattern = after;
         } else {
             matched |= ch == value;
-            idx += 1;
+            pattern = rest;
         }
     }
     None
 }
 
-fn match_posix_character_class_bytes(
-    pattern: &[u8],
-    idx: usize,
-    value: u8,
-) -> Option<(bool, usize)> {
-    let mut end = idx + 2;
-    while end + 1 < pattern.len() {
-        if pattern[end] == b':' && pattern[end + 1] == b']' {
-            let name = &pattern[idx + 2..end];
-            let matched = match name {
-                b"alnum" => value.is_ascii_alphanumeric(),
-                b"alpha" => value.is_ascii_alphabetic(),
-                b"ascii" => value.is_ascii(),
-                b"blank" => matches!(value, b' ' | b'\t'),
-                b"cntrl" => value.is_ascii_control(),
-                b"digit" => value.is_ascii_digit(),
-                b"graph" => value.is_ascii_graphic(),
-                b"lower" => value.is_ascii_lowercase(),
-                b"print" => value.is_ascii_graphic() || value == b' ',
-                b"punct" => value.is_ascii_punctuation(),
-                b"space" => matches!(value, b' ' | b'\t' | b'\n' | 0x0B | 0x0C | b'\r'),
-                b"upper" => value.is_ascii_uppercase(),
-                b"xdigit" => value.is_ascii_hexdigit(),
-                _ => return None,
-            };
-            return Some((matched, end + 2));
-        }
-        end += 1;
-    }
-    None
-}
-
-fn match_bracket_class(pattern_after_open: &[char], value: char) -> Option<(bool, &[char])> {
-    let mut idx = 0;
-    let mut negated = false;
-    if matches!(pattern_after_open.first(), Some('!' | '^')) {
-        negated = true;
-        idx += 1;
-    }
-    let mut matched = false;
-    let mut saw_member = false;
-    while idx < pattern_after_open.len() {
-        let ch = pattern_after_open[idx];
-        if ch == '\\'
-            && idx + 1 < pattern_after_open.len()
-            && matches!(pattern_after_open[idx + 1], '[' | ']')
-        {
-            saw_member = true;
-            matched |= pattern_after_open[idx + 1] == value;
-            idx += 2;
-            continue;
-        }
-        if ch == ']' && saw_member {
-            return Some((matched != negated, &pattern_after_open[idx + 1..]));
-        }
-        if ch == '['
-            && pattern_after_open.get(idx + 1) == Some(&':')
-            && let Some((class_matched, next_idx)) =
-                match_posix_character_class(pattern_after_open, idx, value)
-        {
-            saw_member = true;
-            matched |= class_matched;
-            idx = next_idx;
-            continue;
-        }
-        saw_member = true;
-        if idx + 2 < pattern_after_open.len()
-            && pattern_after_open[idx + 1] == '-'
-            && pattern_after_open[idx + 2] != ']'
-        {
-            let end = pattern_after_open[idx + 2];
-            if ch <= value && value <= end {
-                matched = true;
-            }
-            idx += 3;
-        } else {
-            if ch == value {
-                matched = true;
-            }
-            idx += 1;
-        }
-    }
-    None
-}
-
-fn match_posix_character_class(chars: &[char], idx: usize, value: char) -> Option<(bool, usize)> {
-    let mut end = idx + 2;
-    while end + 1 < chars.len() {
-        if chars[end] == ':' && chars[end + 1] == ']' {
-            let name = chars[idx + 2..end].iter().collect::<String>();
-            let matched = match name.as_str() {
-                "alnum" => value.is_alphanumeric(),
-                "alpha" => value.is_alphabetic(),
-                "ascii" => value.is_ascii(),
-                "blank" => matches!(value, ' ' | '\t'),
-                "cntrl" => value.is_control(),
-                "digit" => value.is_ascii_digit(),
-                "graph" => !value.is_whitespace() && !value.is_control(),
-                "lower" => value.is_lowercase(),
-                "print" => !value.is_control(),
-                "punct" => value.is_ascii_punctuation(),
-                "space" => value.is_whitespace(),
-                "upper" => value.is_uppercase(),
-                "xdigit" => value.is_ascii_hexdigit(),
-                _ => return None,
-            };
-            return Some((matched, end + 2));
-        }
-        end += 1;
-    }
-    None
+fn match_posix_character_class(name: &[u8], value: char, utf8: bool) -> Option<bool> {
+    let matched = match name {
+        b"alnum" => value.is_alphanumeric(),
+        b"alpha" => value.is_alphabetic(),
+        b"ascii" => value.is_ascii(),
+        b"blank" => matches!(value, ' ' | '\t'),
+        b"cntrl" => value.is_control(),
+        b"digit" => value.is_ascii_digit(),
+        b"graph" => !value.is_whitespace() && !value.is_control(),
+        b"lower" => value.is_lowercase(),
+        b"print" => !value.is_control(),
+        b"punct" => value.is_ascii_punctuation(),
+        b"space" => value.is_whitespace(),
+        b"upper" => value.is_uppercase(),
+        b"xdigit" => value.is_ascii_hexdigit(),
+        _ => return None,
+    };
+    Some((utf8 || value.is_ascii()) && matched)
 }
 
 #[cfg(test)]
@@ -547,6 +396,7 @@ mod tests {
             b"pre\xff-match",
             true,
         ));
+        assert!(glob_match("*[α-ω][[:alpha:]]", "λxβé"));
         assert!(super::glob_match("a*bc*de", "aXXbcYYde"));
         assert!(super::glob_match(r"a\*b", "a*b"));
         let multi_star_pattern = "*a*a*a*a*a*a*a*a*b";

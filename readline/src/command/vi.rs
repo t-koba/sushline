@@ -613,22 +613,12 @@ where
             "vi-delete" => {
                 let bytewise = self.char_motion_is_bytewise();
                 state.record_undo();
-                let mut reached_end = false;
-                let mut deleted = Vec::new();
-                repeat(state, |state| {
-                    if let Some(bytes) = state.delete_forward_unit(bytewise) {
-                        deleted.extend_from_slice(&bytes);
-                        if state.buffer.point() == state.buffer.len_bytes() {
-                            reached_end = true;
-                        }
-                    }
-                });
-                if reached_end {
-                    state.back_off_final_unit(bytewise);
-                }
+                let count = repeat_count(state.take_numeric_arg());
+                let (deleted, _) = state.delete_units(count, true, bytewise);
                 if deleted.is_empty() {
                     self.ding()?;
                 } else {
+                    state.back_off_final_unit(bytewise);
                     state.push_kill(deleted, KillDirection::Forward, self.kill_append_allowed());
                 }
                 let change = state.vi_key_sequence_for_change(key);
@@ -672,21 +662,11 @@ where
                     // character; GNU treats the last character as the one
                     // under the cursor for `s`.
                     state.back_off_final_unit(bytewise);
-                    let mut killed = Vec::new();
-                    let mut deleted = 0;
-                    for _ in 0..count {
-                        match state.delete_forward_unit(bytewise) {
-                            Some(bytes) => {
-                                killed.extend_from_slice(&bytes);
-                                deleted += 1;
-                            }
-                            None => break,
-                        }
-                    }
+                    let (killed, complete) = state.delete_units(count, true, bytewise);
                     // Byte-oriented GNU rings when a count cannot be met,
                     // even though some characters were deleted. The partial
                     // deletion still belongs to the kill ring.
-                    let unmet_count = bytewise && deleted < count;
+                    let unmet_count = bytewise && !complete;
                     if killed.is_empty() {
                         self.ding()?;
                     } else {
@@ -759,23 +739,9 @@ where
                     state.after_non_kill_command();
                     return Ok(EditorOutcome::Continue);
                 }
-                let mut deleted: Vec<u8> = Vec::new();
-                let mut deleted_count = 0;
-                for _ in 0..count.max(0) {
-                    let Some(part) = state.delete_backward_unit(bytewise) else {
-                        break;
-                    };
-                    deleted.splice(0..0, part);
-                    deleted_count += 1;
-                }
-                // GNU rings when a count exceeds the characters before point,
-                // including a zero count or an empty line. In byte-oriented
-                // mode it rings only when nothing was deleted.
-                if if bytewise {
-                    deleted_count == 0
-                } else {
-                    deleted_count != count
-                } {
+                let (deleted, complete) = state.delete_units(count.max(0) as u32, false, bytewise);
+                // In byte-oriented mode only an empty deletion rings.
+                if (bytewise && deleted.is_empty()) || (!bytewise && (count < 0 || !complete)) {
                     self.ding()?;
                 }
                 state.push_kill(deleted, KillDirection::Backward, self.kill_append_allowed());

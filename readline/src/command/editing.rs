@@ -384,22 +384,7 @@ where
     ) -> Result<(), ReadlineError> {
         let forward = (arg >= 0) == nonnegative_is_forward;
         let bytewise = self.char_motion_is_bytewise();
-        let mut killed = Vec::new();
-        for _ in 0..arg.unsigned_abs() {
-            let part = if forward {
-                state.delete_forward_unit(bytewise)
-            } else {
-                state.delete_backward_unit(bytewise)
-            };
-            let Some(part) = part else {
-                break;
-            };
-            if forward {
-                killed.extend(part);
-            } else {
-                killed.splice(0..0, part);
-            }
-        }
+        let (killed, _) = state.delete_units(arg.unsigned_abs(), forward, bytewise);
         if killed.is_empty() {
             self.ding()?;
         }

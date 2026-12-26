@@ -894,15 +894,16 @@ impl LineBuffer {
 
     /// Backward kill word.
     pub fn backward_kill_word(&mut self, break_chars: Option<&str>, unicode: bool) -> Vec<u8> {
-        self.backward_kill_word_by(word_matcher(break_chars, unicode))
+        self.delete_by_motion(1, |line| line.backward_word(break_chars, unicode))
     }
 
     /// Unix word rubout.
     pub fn unix_word_rubout(&mut self) -> Vec<u8> {
-        let end = self.point;
-        self.point = self.skip_chars_back(self.point, char::is_whitespace);
-        self.point = self.skip_chars_back(self.point, |ch| !ch.is_whitespace());
-        self.delete_range_bytes(self.point, end)
+        self.delete_by_motion(1, Self::backward_unix_word)
+    }
+
+    pub(crate) fn backward_unix_word(&mut self) -> bool {
+        self.backward_word_by(|ch| !ch.is_whitespace())
     }
 
     /// Vi unix word rubout: GNU's vi boundary class (whitespace or ASCII
@@ -913,37 +914,19 @@ impl LineBuffer {
     /// word/boundary point, this always makes progress while point is not
     /// at the start.
     pub(crate) fn vi_unix_word_rubout(&mut self) -> Vec<u8> {
-        self.backward_kill_word_by(|ch| !is_vi_unix_word_boundary(ch))
-    }
-
-    fn backward_kill_word_by<F>(&mut self, is_word: F) -> Vec<u8>
-    where
-        F: Fn(char) -> bool + Copy,
-    {
-        let end = self.point;
-        self.backward_word_by(is_word);
-        self.delete_range_bytes(self.point, end)
+        self.delete_by_motion(1, |line| {
+            line.backward_word_by(|ch| !is_vi_unix_word_boundary(ch))
+        })
     }
 
     /// Backward kill filename word.
     pub fn backward_kill_filename_word(&mut self) -> Vec<u8> {
-        let end = self.point;
-        self.backward_filename_word();
-        self.delete_range_bytes(self.point, end)
+        self.delete_by_motion(1, Self::backward_filename_word)
     }
 
     /// Kill word.
     pub fn kill_word(&mut self, break_chars: Option<&str>, unicode: bool) -> Vec<u8> {
-        self.kill_word_by(word_matcher(break_chars, unicode))
-    }
-
-    fn kill_word_by<F>(&mut self, is_word: F) -> Vec<u8>
-    where
-        F: Fn(char) -> bool + Copy,
-    {
-        let start = self.point;
-        self.forward_word_by(is_word);
-        self.delete_range_bytes(start, self.point)
+        self.delete_by_motion(1, |line| line.forward_word(break_chars, unicode))
     }
 
     /// Delete horizontal space.
@@ -1713,10 +1696,7 @@ impl LineBuffer {
 
     /// Backward filename word.
     pub fn backward_filename_word(&mut self) -> bool {
-        let start = self.point;
-        self.point = self.skip_chars_back(self.point, is_filename_separator);
-        self.point = self.skip_chars_back(self.point, |ch| !is_filename_separator(ch));
-        self.point != start
+        self.backward_word_by(|ch| !is_filename_separator(ch))
     }
 
     /// Forward command word.

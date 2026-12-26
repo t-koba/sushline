@@ -1,4 +1,4 @@
-use super::{EditorState, KillDirection};
+use super::EditorState;
 use crate::buffer::LineBuffer;
 
 pub(crate) fn repeat<F>(state: &mut EditorState, mut op: F)
@@ -38,36 +38,6 @@ where
                 break;
             }
         }
-    }
-}
-
-pub(crate) fn repeat_signed_collect_bytes<F, R, AF, AR>(
-    state: &mut EditorState,
-    mut forward: F,
-    mut reverse: R,
-    mut append_forward: AF,
-    mut append_reverse: AR,
-    directions: (KillDirection, KillDirection),
-    out: &mut Vec<u8>,
-) -> KillDirection
-where
-    F: FnMut(&mut EditorState) -> Vec<u8>,
-    R: FnMut(&mut EditorState) -> Vec<u8>,
-    AF: FnMut(Vec<u8>, &mut Vec<u8>),
-    AR: FnMut(Vec<u8>, &mut Vec<u8>),
-{
-    let arg = state.take_numeric_arg().unwrap_or(1);
-    let count = arg.unsigned_abs();
-    if arg < 0 {
-        for _ in 0..count {
-            append_reverse(reverse(state), out);
-        }
-        directions.1
-    } else {
-        for _ in 0..count {
-            append_forward(forward(state), out);
-        }
-        directions.0
     }
 }
 

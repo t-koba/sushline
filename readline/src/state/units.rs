@@ -21,6 +21,39 @@ impl EditorState {
         }
     }
 
+    /// Delete a counted span and report whether the whole count was met.
+    /// Vi commands use the latter to distinguish partial kills for the bell.
+    pub(crate) fn delete_units(
+        &mut self,
+        count: u32,
+        forward: bool,
+        bytewise: bool,
+    ) -> (Vec<u8>, bool) {
+        if bytewise {
+            let point = self.buffer.point();
+            let count = count as usize;
+            let deleted = if forward {
+                self.buffer
+                    .delete_range_bytes(point, point.saturating_add(count))
+            } else {
+                self.buffer
+                    .delete_range_bytes(point.saturating_sub(count), point)
+            };
+            let complete = deleted.len() == count;
+            return (deleted, complete);
+        }
+        let mut complete = true;
+        let deleted = self.buffer.delete_by_motion(count, |line| {
+            complete = if forward {
+                line.move_forward()
+            } else {
+                line.move_backward()
+            };
+            complete
+        });
+        (deleted, complete)
+    }
+
     pub(crate) fn delete_forward_unit(&mut self, bytewise: bool) -> Option<Vec<u8>> {
         if bytewise {
             self.buffer.delete_byte()

@@ -5,11 +5,6 @@ fn record_kill_undo(state: &mut EditorState) {
     state.record_undo();
 }
 
-/// GNU word kills leave the Emacs mark at point after the kill.
-fn set_word_kill_mark(state: &mut EditorState) {
-    state.mark = Some(state.buffer.point());
-}
-
 impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
@@ -41,45 +36,38 @@ where
             }
             EditCommand::UnixWordRubout => {
                 record_kill_undo(state);
-                let argument = state.take_numeric_arg().unwrap_or(1);
-                let count = if argument > 0 { argument as u32 } else { 1 };
-                let mut killed = Vec::new();
-                for _ in 0..count {
-                    let part = state.buffer.unix_word_rubout();
-                    if part.is_empty() {
-                        break;
-                    }
-                    killed.splice(0..0, part);
-                }
+                let count = state.take_numeric_arg().unwrap_or(1).max(1) as u32;
+                let killed = state
+                    .buffer
+                    .delete_by_motion(count, LineBuffer::backward_unix_word);
                 if killed.is_empty() {
                     self.ding()?;
                 }
                 state.push_kill(killed, KillDirection::Backward, self.kill_append_allowed());
                 Ok(EditorOutcome::Continue)
             }
-            EditCommand::BackwardKillWord => {
+            EditCommand::BackwardKillWord | EditCommand::KillWord => {
                 record_kill_undo(state);
-                let mut killed = Vec::new();
                 let Some(word_breaks) = self.editing_word_breaks(state, hooks)? else {
                     return Ok(EditorOutcome::Continue);
                 };
                 let unicode = !self.char_motion_is_bytewise();
-                let direction = repeat_signed_collect_bytes(
-                    state,
-                    |state| {
-                        state
-                            .buffer
-                            .backward_kill_word(word_breaks.as_deref(), unicode)
-                    },
-                    |state| state.buffer.kill_word(word_breaks.as_deref(), unicode),
-                    |part, out| {
-                        out.splice(0..0, part);
-                    },
-                    |part, out| out.extend(part),
-                    (KillDirection::Backward, KillDirection::Forward),
-                    &mut killed,
-                );
-                set_word_kill_mark(state);
+                let arg = state.take_numeric_arg().unwrap_or(1);
+                let backward = (command == EditCommand::BackwardKillWord) != arg.is_negative();
+                let direction = if backward {
+                    KillDirection::Backward
+                } else {
+                    KillDirection::Forward
+                };
+                let killed = state.buffer.delete_by_motion(arg.unsigned_abs(), |line| {
+                    if backward {
+                        line.backward_word(word_breaks.as_deref(), unicode)
+                    } else {
+                        line.forward_word(word_breaks.as_deref(), unicode)
+                    }
+                });
+                // GNU word kills leave the Emacs mark at point after the kill.
+                state.mark = Some(state.buffer.point());
                 state.push_kill(killed, direction, self.kill_append_allowed());
                 Ok(EditorOutcome::Continue)
             }
@@ -125,32 +113,6 @@ where
                 record_kill_undo(state);
                 let killed = state.buffer.kill_whole_line();
                 state.push_kill(killed, KillDirection::Forward, self.kill_append_allowed());
-                Ok(EditorOutcome::Continue)
-            }
-            EditCommand::KillWord => {
-                record_kill_undo(state);
-                let mut killed = Vec::new();
-                let Some(word_breaks) = self.editing_word_breaks(state, hooks)? else {
-                    return Ok(EditorOutcome::Continue);
-                };
-                let unicode = !self.char_motion_is_bytewise();
-                let direction = repeat_signed_collect_bytes(
-                    state,
-                    |state| state.buffer.kill_word(word_breaks.as_deref(), unicode),
-                    |state| {
-                        state
-                            .buffer
-                            .backward_kill_word(word_breaks.as_deref(), unicode)
-                    },
-                    |part, out| out.extend(part),
-                    |part, out| {
-                        out.splice(0..0, part);
-                    },
-                    (KillDirection::Forward, KillDirection::Backward),
-                    &mut killed,
-                );
-                set_word_kill_mark(state);
-                state.push_kill(killed, direction, self.kill_append_allowed());
                 Ok(EditorOutcome::Continue)
             }
             EditCommand::UnixLineDiscard => {
@@ -291,16 +253,10 @@ where
             }
             "unix-filename-rubout" => {
                 record_kill_undo(state);
-                let argument = state.take_numeric_arg().unwrap_or(1);
-                let count = if argument > 0 { argument as u32 } else { 1 };
-                let mut killed = Vec::new();
-                for _ in 0..count {
-                    let part = state.buffer.backward_kill_filename_word();
-                    if part.is_empty() {
-                        break;
-                    }
-                    killed.splice(0..0, part);
-                }
+                let count = state.take_numeric_arg().unwrap_or(1).max(1) as u32;
+                let killed = state
+                    .buffer
+                    .delete_by_motion(count, LineBuffer::backward_filename_word);
                 state.push_kill(killed, KillDirection::Backward, self.kill_append_allowed());
             }
             "vi-unix-word-rubout" => {

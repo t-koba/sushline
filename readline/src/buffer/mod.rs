@@ -375,6 +375,22 @@ impl LineBuffer {
         self.bytes[start..end].to_vec()
     }
 
+    /// Follow a counted motion to its endpoint, then remove the span in
+    /// buffer order. Stop at the first boundary the motion cannot cross.
+    pub(crate) fn delete_by_motion(
+        &mut self,
+        count: u32,
+        mut motion: impl FnMut(&mut Self) -> bool,
+    ) -> Vec<u8> {
+        let origin = self.point;
+        for _ in 0..count {
+            if !motion(self) {
+                break;
+            }
+        }
+        self.delete_range_bytes(origin.min(self.point), origin.max(self.point))
+    }
+
     /// Delete range bytes.
     pub fn delete_range_bytes(&mut self, start: usize, end: usize) -> Vec<u8> {
         let (start, end) = self.normalized_range(start, end);

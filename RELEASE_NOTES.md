@@ -14,8 +14,8 @@
 
 ## Editing and completion
 
-- Numeric repeats of ordinary text, tabs and vi puts no longer shift the
-  rest of the draft once per copy.
+- Counted inserts, character deletions, word kills and Unix rubouts shift
+  the rest of the draft just once, even with a large numeric argument.
 - Repeating Meta-. past a missing numbered argument preserves the rest of
   the line and continues to the next history entry. A negative repeat
   reverses direction until you reverse it again.

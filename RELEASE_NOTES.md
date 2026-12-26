@@ -10,8 +10,9 @@
 
 ## Editing and completion
 
-- Keyboard macros retain separately typed letters, history searches and
-  bracketed pastes. A standalone Esc still ends a search on replay,
+- Keyboard macros retain separately typed letters, multibyte characters,
+  quoted input, history searches and bracketed pastes. A standalone Esc still
+  ends a search on replay
   without turning the next key into a Meta command. Inputrc macros can
   also search and accept a match.
 - Ctrl-V now quotes a Ctrl-C input byte in history searches and the named

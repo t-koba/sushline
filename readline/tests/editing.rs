@@ -1841,6 +1841,8 @@ fn keyboard_macros_replay_literal_input_and_query_exit_keys_once() {
         (b"\x12needle\x1b", "find !needle"),
         (b"\x12needle\x06", "find n!eedle"),
         (b"\x1bpneedle\r", "find needle!"),
+        ("あ".as_bytes(), "あ!"),
+        (b"\x16\tx", "\tx!"),
         (b"\x1b[200~hi\x01yo\r\x1b[201~", "hi\x01yo\n!"),
     ] {
         let keys = [b"\x18(".as_slice(), body].concat();

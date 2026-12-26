@@ -513,7 +513,8 @@ where
         if remaining == 0 {
             state.input.quoted_insert = false;
             state.input.quoted_single_byte = true;
-            self.insert_literal(state, bytes, true);
+            state.record_macro_raw_keys(bytes);
+            self.insert_literal(state, bytes);
             state.input.quoted_single_byte = false;
             // GNU quotes the lead byte of a multibyte key as a normal literal,
             // then applies bytewise overwrite to the continuation bytes that
@@ -542,8 +543,9 @@ where
             return self.handle_key_bytes(state, input, hooks);
         }
         let take = remaining.min(bytes.len() as u32) as usize;
+        state.record_macro_raw_keys(&bytes[..take]);
         for byte in &bytes[..take] {
-            self.insert_literal_with_count(state, &[*byte], 1, true);
+            self.insert_literal_with_count(state, &[*byte], 1);
             state.input.quoted_insert_remaining -= 1;
         }
         if state.input.quoted_insert_remaining == 0 {
@@ -592,7 +594,7 @@ where
         state.record_macro_raw_keys(&pending);
         state.record_macro_raw_keys(BRACKETED_PASTE_END_SEQUENCE);
         if !pending.is_empty() {
-            self.insert_literal(state, &pending, false);
+            self.insert_literal(state, &pending);
         }
         state.mark = Some(start);
     }
@@ -740,18 +742,12 @@ where
         self.handle_character_suffix(state, input, rest, hooks)
     }
 
-    fn insert_literal(&mut self, state: &mut EditorState, bytes: &[u8], record_macro: bool) {
+    fn insert_literal(&mut self, state: &mut EditorState, bytes: &[u8]) {
         let count = repeat_count(state.take_numeric_arg());
-        self.insert_literal_with_count(state, bytes, count, record_macro);
+        self.insert_literal_with_count(state, bytes, count);
     }
 
-    fn insert_literal_with_count(
-        &mut self,
-        state: &mut EditorState,
-        bytes: &[u8],
-        count: u32,
-        record_macro: bool,
-    ) {
+    fn insert_literal_with_count(&mut self, state: &mut EditorState, bytes: &[u8], count: u32) {
         state.display.pending_text = true;
         let bytewise = self.char_motion_is_bytewise();
         let raw_overwrite = state.input.quoted_multibyte_tail
@@ -804,9 +800,6 @@ where
         }
         if state.overwrite_mode && bytewise && raw_overwrite {
             state.mark_noop_undo_if_unchanged();
-        }
-        if record_macro {
-            state.record_macro_insert_bytes(bytes);
         }
         state.record_vi_insert_bytes(bytes);
         state.after_self_insert();
@@ -1426,30 +1419,23 @@ where
             return self.handle_key_bytes(state, input.suffix(consumed), hooks);
         }
 
+        let mut insertable = Vec::new();
         if let Ok(text) = std::str::from_utf8(bytes) {
-            let bytes = text
-                .chars()
-                .filter(|ch| !ch.is_control())
-                .flat_map(|ch| {
-                    let mut buf = [0; 4];
-                    ch.encode_utf8(&mut buf).as_bytes().to_vec()
-                })
-                .collect::<Vec<_>>();
-            if !bytes.is_empty() {
-                self.insert_literal(state, &bytes, true);
-                return Ok(EditorOutcome::Continue);
+            for ch in text.chars().filter(|ch| !ch.is_control()) {
+                insertable.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes());
             }
-        } else if bytes.iter().any(|byte| !byte.is_ascii_control()) {
-            // Fragmentation-invariant: preserve ASCII non-controls in invalid
-            // chunks, matching split reads that see each byte separately.
-            let insertable = bytes
-                .iter()
-                .copied()
-                .filter(|byte| !byte.is_ascii_control())
-                .collect::<Vec<_>>();
-            if !insertable.is_empty() {
-                self.insert_literal(state, &insertable, true);
-            }
+        } else {
+            insertable.extend(
+                bytes
+                    .iter()
+                    .copied()
+                    .filter(|byte| !byte.is_ascii_control()),
+            );
+        }
+        if !insertable.is_empty() {
+            state.record_macro_binding(&insertable, &KeyBinding::Command(EditCommand::SelfInsert));
+            self.insert_literal(state, &insertable);
+            return Ok(EditorOutcome::Continue);
         }
         // Unbound input with nothing insertable still ends the argument:
         // insert_literal already consumed it on the insert paths above.

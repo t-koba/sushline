@@ -107,12 +107,11 @@ impl EditorState {
                 .map(|m| m.bytes.len());
         }
 
-        let is_self_insert = matches!(binding, KeyBinding::Command(EditCommand::SelfInsert));
-        // Consecutive typed self-inserts coalesce to the first byte, but
-        // bytes expanded from inputrc macros record in execution order:
-        // nested triggers and every insert byte stay in the definition, and
-        // the macro boundary breaks the typed run (measured Bash 5.3 PTY
-        // fixtures `"\C-o": "\C-pz"` / `"\C-p": "xy"`).
+        // Only group ASCII typeahead. Grouping arbitrary bytes could
+        // leave a lone UTF-8 lead byte in the recording. Nested inputrc
+        // expansions record every insert in execution order.
+        let is_self_insert =
+            matches!(binding, KeyBinding::Command(EditCommand::SelfInsert)) && key.is_ascii();
         if is_self_insert
             && self.macro_state.last_recorded_self_insert
             && self.macro_state.inputrc_macro_depth == 0
@@ -132,18 +131,5 @@ impl EditorState {
             macro_bytes.bytes.extend_from_slice(bytes);
             self.macro_state.last_recorded_self_insert = false;
         }
-    }
-
-    pub(crate) fn record_macro_insert_bytes(&mut self, bytes: &[u8]) {
-        if self.macro_state.keyboard_macro.is_none() || self.macro_state.replaying_macro {
-            return;
-        }
-        if self.macro_state.last_recorded_self_insert && self.macro_state.inputrc_macro_depth == 0 {
-            return;
-        }
-        if let Some(macro_bytes) = self.macro_state.keyboard_macro.as_mut() {
-            macro_bytes.bytes.extend_from_slice(bytes);
-        }
-        self.macro_state.last_recorded_self_insert = true;
     }
 }

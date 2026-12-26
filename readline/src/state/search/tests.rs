@@ -676,15 +676,17 @@ fn fallback_unicode_default_keeps_invalid_bytes_on_byte_fallback() {
 fn match_offsets_from_end_keeps_overlapping_and_multibyte_occurrences() {
     let no_locale = None;
     assert_eq!(
-        match_offsets_from_end(b"aaaa", b"aa", false, no_locale),
+        match_offsets_from_end(b"aaaa", b"aa", false, no_locale).collect::<Vec<_>>(),
         vec![2, 1, 0]
     );
     assert_eq!(
-        match_offsets_from_end("äää".as_bytes(), "ä".as_bytes(), false, no_locale),
+        match_offsets_from_end("äää".as_bytes(), "ä".as_bytes(), false, no_locale)
+            .collect::<Vec<_>>(),
         vec![4, 2, 0]
     );
     assert_eq!(
-        match_offsets_from_end("äxäxäxZ".as_bytes(), "ä".as_bytes(), false, no_locale),
+        match_offsets_from_end("äxäxäxZ".as_bytes(), "ä".as_bytes(), false, no_locale)
+            .collect::<Vec<_>>(),
         vec![6, 3, 0]
     );
 }

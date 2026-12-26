@@ -255,29 +255,39 @@ where
                 .as_deref()
                 .zip(search.selection.last_offset)
                 .and_then(|(match_line, match_offset)| {
-                    let mut offsets = match_offsets_from_end(
+                    let offsets = match_offsets_from_end(
                         match_line,
                         &search.query,
                         ignore_case,
                         locale_lowercase.as_ref(),
                     );
-                    offsets.reverse();
-                    offsets.iter().position(|&offset| offset == match_offset)
+                    // Count earlier occurrences after seeing the selected one.
+                    offsets.fold(None, |rank, offset| {
+                        if offset == match_offset {
+                            Some(0)
+                        } else {
+                            rank.map(|n| n + 1)
+                        }
+                    })
                 })
                 .unwrap_or(0);
-            let mut offsets =
-                match_offsets_from_end(line, &search.query, ignore_case, locale_lowercase.as_ref());
-            offsets.reverse();
             // The start point belongs to the entry where the search began.
             // Readline 8.3 does not apply it to a match in a newer entry:
             // that occurrence keeps its stored rank (measured with `xaa`).
+            let mut offsets =
+                match_offsets_from_end(line, &search.query, ignore_case, locale_lowercase.as_ref())
+                    .filter(|&offset| {
+                        search.selection.history_index() != Some(search.origin.history_pos)
+                            || offset >= search.origin.point
+                    });
+            if rank == 0 {
+                return offsets.last().unwrap_or(0);
+            }
             return offsets
-                .into_iter()
-                .filter(|&offset| {
-                    search.selection.history_index() != Some(search.origin.history_pos)
-                        || offset >= search.origin.point
-                })
-                .nth(rank)
+                .clone()
+                .count()
+                .checked_sub(rank + 1)
+                .and_then(|index| offsets.nth(index))
                 .unwrap_or(0);
         }
         if search.selection.displayed_line.as_deref() == Some(line) {
@@ -304,26 +314,23 @@ where
                 ignore_case,
                 locale_lowercase.as_ref(),
             )
-            .into_iter()
             .find(|&offset| offset <= point)
             .unwrap_or(first);
         }
         if let (Some(match_offset), Some(match_line)) = (
             search.selection.last_offset,
             search.selection.displayed_line.as_deref(),
-        ) && let Some(rank) = match_rank_from_end(
+        ) && let Some(rank) = match_offsets_from_end(
             match_line,
             &search.query,
-            match_offset,
             ignore_case,
             locale_lowercase.as_ref(),
-        ) && let Some(rebased) = match_offset_at_rank_from_end(
-            line,
-            &search.query,
-            rank,
-            ignore_case,
-            locale_lowercase.as_ref(),
-        ) {
+        )
+        .position(|offset| offset == match_offset)
+            && let Some(rebased) =
+                match_offsets_from_end(line, &search.query, ignore_case, locale_lowercase.as_ref())
+                    .nth(rank)
+        {
             return rebased;
         }
         search_bytes_offset(
@@ -406,7 +413,6 @@ where
             ignore_case,
             locale_lowercase.as_ref(),
         )
-        .into_iter()
         .any(|offset| offset >= search.origin.point)
     }
 

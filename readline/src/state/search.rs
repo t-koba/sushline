@@ -570,7 +570,6 @@ fn unsaved_initial_match_offset(
     }
     let point = original_point.min(line.len());
     match_offsets_from_end(line, query, ignore_case, locale_lowercase)
-        .into_iter()
         .find(|offset| *offset <= point)
 }
 
@@ -738,19 +737,6 @@ fn char_boundary_after(line: &[u8], index: usize) -> usize {
     boundary
 }
 
-/// Drop a byte index to a UTF-8 character boundary, so a prefix never ends
-/// inside the last matched character.
-fn char_boundary_before(line: &[u8], index: usize) -> usize {
-    let Ok(text) = std::str::from_utf8(line) else {
-        return index.min(line.len());
-    };
-    let mut boundary = index.min(line.len());
-    while boundary > 0 && !text.is_char_boundary(boundary) {
-        boundary -= 1;
-    }
-    boundary
-}
-
 /// Fixture-scoped reachability rule for incremental locale-aware search: a
 /// moved-to history line shorter than the first query character's UTF-8 width
 /// is skipped (the Kelvin sign needs three bytes, dotted I needs two). This
@@ -826,64 +812,38 @@ pub(crate) fn vi_history_match(
         .map(|(index, line, _)| (index, line))
 }
 
-/// Match starts in `haystack`, last occurrence first. Each step searches a
-/// shorter prefix through the shared case/locale-aware matcher; the prefix
-/// ends on the character boundary at or before the current match's last byte,
-/// which keeps overlapping occurrences without cutting a multibyte character.
-pub(crate) fn match_offsets_from_end(
-    haystack: &[u8],
-    needle: &[u8],
+/// Walk overlapping occurrences backwards. A shorter prefix can become valid
+/// UTF-8 even in a raw line. Decode the longest valid prefix only once, and
+/// round cuts to character boundaries only if the whole line is valid.
+pub(crate) fn match_offsets_from_end<'a>(
+    haystack: &'a [u8],
+    needle: &'a [u8],
     ignore_case: bool,
-    locale_lowercase: Option<&LocaleLowercase>,
-) -> Vec<usize> {
-    let mut offsets = Vec::new();
-    if needle.is_empty() {
-        return offsets;
-    }
+    locale_lowercase: Option<&'a LocaleLowercase>,
+) -> impl Iterator<Item = usize> + Clone + 'a {
+    let valid = haystack
+        .utf8_chunks()
+        .next()
+        .map_or("", |chunk| chunk.valid());
+    let locale = locale_lowercase
+        .filter(|_| ignore_case)
+        .zip(std::str::from_utf8(needle).ok());
     let mut end = haystack.len();
-    while let Some(found) = search_bytes_offset(
-        &haystack[..end],
-        needle,
-        ignore_case,
-        locale_lowercase,
-        true,
-    ) {
-        offsets.push(found);
-        let next = char_boundary_before(
-            haystack,
-            found.saturating_add(needle.len().saturating_sub(1)),
-        );
-        if next >= end {
-            break;
+    std::iter::from_fn(move || {
+        if end == 0 || needle.is_empty() {
+            return None;
         }
-        end = next;
-    }
-    offsets
-}
-
-/// Zero for the last occurrence, one for the one before it, and so on.
-pub(crate) fn match_rank_from_end(
-    haystack: &[u8],
-    needle: &[u8],
-    offset: usize,
-    ignore_case: bool,
-    locale_lowercase: Option<&LocaleLowercase>,
-) -> Option<usize> {
-    match_offsets_from_end(haystack, needle, ignore_case, locale_lowercase)
-        .iter()
-        .position(|&candidate| candidate == offset)
-}
-
-pub(crate) fn match_offset_at_rank_from_end(
-    haystack: &[u8],
-    needle: &[u8],
-    rank: usize,
-    ignore_case: bool,
-    locale_lowercase: Option<&LocaleLowercase>,
-) -> Option<usize> {
-    match_offsets_from_end(haystack, needle, ignore_case, locale_lowercase)
-        .into_iter()
-        .nth(rank)
+        let folded = locale.and_then(|(locale, query)| Some((valid.get(..end)?, query, locale)));
+        let found = search_offset(&haystack[..end], needle, ignore_case, folded, true)?;
+        let mut next = found.saturating_add(needle.len() - 1).min(haystack.len());
+        if valid.len() == haystack.len() {
+            while !valid.is_char_boundary(next) {
+                next -= 1;
+            }
+        }
+        end = if next < end { next } else { 0 };
+        Some(found)
+    })
 }
 
 pub(crate) fn search_bytes_offset(
@@ -891,6 +851,23 @@ pub(crate) fn search_bytes_offset(
     needle: &[u8],
     ignore_case: bool,
     locale_lowercase: Option<&LocaleLowercase>,
+    from_end: bool,
+) -> Option<usize> {
+    let folded = locale_lowercase.filter(|_| ignore_case).and_then(|locale| {
+        Some((
+            std::str::from_utf8(haystack).ok()?,
+            std::str::from_utf8(needle).ok()?,
+            locale,
+        ))
+    });
+    search_offset(haystack, needle, ignore_case, folded, from_end)
+}
+
+fn search_offset(
+    haystack: &[u8],
+    needle: &[u8],
+    ignore_case: bool,
+    folded: Option<(&str, &str, &LocaleLowercase)>,
     from_end: bool,
 ) -> Option<usize> {
     if needle.is_empty() {
@@ -904,12 +881,8 @@ pub(crate) fn search_bytes_offset(
     if needle.len() > haystack.len() && needle.len() - haystack.len() == 1 {
         return None;
     }
-    if let Some(locale_lowercase) = locale_lowercase
-        && ignore_case
-        && let (Ok(haystack_text), Ok(needle_text)) =
-            (std::str::from_utf8(haystack), std::str::from_utf8(needle))
-    {
-        let mut offsets = locale_match_offsets(haystack_text, needle_text, locale_lowercase);
+    if let Some((line, query, locale)) = folded {
+        let mut offsets = locale_match_offsets(line, query, locale);
         return if from_end {
             offsets.next_back()
         } else {

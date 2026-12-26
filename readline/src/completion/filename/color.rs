@@ -337,7 +337,7 @@ pub(in crate::completion) fn filename_ls_color_code_from_spec(
     let path = match metadata {
         Some(FilenameMetadata::Annotated(_)) => None,
         Some(FilenameMetadata::Filesystem { path, .. }) => Some(Cow::Borrowed(path.as_path())),
-        None => Some(Cow::Owned(completion_replacement_path(word, replacement)?)),
+        None => completion_replacement_path(word, replacement),
     };
     let path = path.as_deref();
     let kind = match metadata {

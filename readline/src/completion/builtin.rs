@@ -286,7 +286,7 @@ pub(crate) fn glob_enumerate(word: &[u8], utf8_locale: bool) -> Option<Completio
         return Some(filenames_response(Vec::new()));
     };
     let mut candidates = Vec::new();
-    if let Ok(entries) = fs::read_dir(&dir) {
+    if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
             let os_name = entry.file_name();
             let Some(name_bytes) = os_bytes(&os_name) else {

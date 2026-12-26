@@ -387,7 +387,7 @@ where
         } else {
             None
         };
-        let Ok(entries) = fs::read_dir(&dir) else {
+        let Ok(entries) = fs::read_dir(dir) else {
             return Ok(Some(filenames_response(Vec::new())));
         };
         let (rewritten_prefix, prefix_edited) =
@@ -600,7 +600,7 @@ fn filename_stat_kind(
     metadata: Option<&FilenameMetadata>,
     hooks: &mut dyn Hooks,
     editor: &mut HookEditor,
-    default_path: impl FnOnce(Option<PathBuf>) -> Option<PathBuf>,
+    default_kind: impl FnOnce(Option<&Path>) -> Option<CompletionFileKind>,
 ) -> Option<CompletionFileKind> {
     let (cached_kind, word) = match metadata {
         Some(FilenameMetadata::Annotated(kind)) => return Some(*kind),
@@ -615,14 +615,12 @@ fn filename_stat_kind(
         None => (None, word),
     };
     let path = completion_replacement_path(word, replacement);
-    if let Some(bytes) = path
-        .as_deref()
-        .and_then(|path| os_bytes_owned(path.as_os_str()))
-        && let Some(alternate) = hooks.rewrite_filename_stat_path(&bytes, editor)
+    if let Some(bytes) = path.as_deref().and_then(|path| os_bytes(path.as_os_str()))
+        && let Some(alternate) = hooks.rewrite_filename_stat_path(bytes, editor)
     {
-        return Some(CompletionFileKind::read(&path_from_bytes(&alternate)?));
+        return Some(CompletionFileKind::read(path_from_bytes(&alternate)?));
     }
-    cached_kind.or_else(|| Some(CompletionFileKind::read(&default_path(path)?)))
+    cached_kind.or_else(|| default_kind(path.as_deref()))
 }
 
 fn filename_kind(
@@ -632,14 +630,9 @@ fn filename_kind(
     hooks: &mut impl Hooks,
     editor: &mut HookEditor,
 ) -> Option<CompletionFileKind> {
-    filename_stat_kind(
-        word,
-        replacement,
-        metadata,
-        hooks,
-        editor,
-        std::convert::identity,
-    )
+    filename_stat_kind(word, replacement, metadata, hooks, editor, |path| {
+        path.map(CompletionFileKind::read)
+    })
 }
 
 pub(super) fn filename_directory_completion(
@@ -693,7 +686,7 @@ pub(crate) fn filename_visible_stats_marker(
             .iter()
             .rposition(|byte| *byte != b'/')
             .map_or(0, |pos| pos + 1);
-        path_from_bytes(&expand_tilde_bytes(&replacement[..end]))
+        path_from_bytes(&expand_tilde_bytes(&replacement[..end])).map(CompletionFileKind::read)
     })?
     .visible_stats_marker()
 }
@@ -731,16 +724,21 @@ pub(super) fn filename_display_name(replacement: &[u8]) -> String {
     out
 }
 
-fn completion_replacement_path(word: &[u8], replacement: &[u8]) -> Option<PathBuf> {
+fn completion_replacement_path<'a>(word: &[u8], replacement: &'a [u8]) -> Option<Cow<'a, Path>> {
     let replacement = expand_tilde_bytes(replacement);
-    let path = path_from_bytes(&replacement)?;
-    if path.is_dir() || replacement.iter().any(|byte| is_path_separator(*byte)) {
-        return Some(path);
-    }
-    if let Some(pos) = word.iter().rposition(|byte| is_path_separator(*byte)) {
-        let mut joined = expand_tilde_bytes(&word[..=pos]);
+    let path = match &replacement {
+        Cow::Borrowed(bytes) => Cow::Borrowed(path_from_bytes(bytes)?),
+        Cow::Owned(bytes) => Cow::Owned(path_from_bytes(bytes)?.to_owned()),
+    };
+    // Only a basename with a typed parent needs the local directory check.
+    if !word.is_empty()
+        && !replacement.iter().any(|byte| is_path_separator(*byte))
+        && let Some(pos) = word.iter().rposition(|byte| is_path_separator(*byte))
+        && !path.is_dir()
+    {
+        let mut joined = expand_tilde_bytes(&word[..=pos]).into_owned();
         joined.extend_from_slice(&replacement);
-        return path_from_bytes(&joined);
+        return Some(Cow::Owned(path_from_bytes(&joined)?.to_owned()));
     }
     Some(path)
 }
@@ -751,8 +749,13 @@ pub(crate) fn is_named_user_tilde_path(word: &[u8]) -> bool {
         .is_some_and(|slash| slash > 0)
 }
 
-pub(crate) fn expand_tilde_bytes(line: &[u8]) -> Vec<u8> {
-    expand_tilde_word_bytes(line).unwrap_or_else(|| line.to_vec())
+fn expand_tilde_bytes(line: &[u8]) -> Cow<'_, [u8]> {
+    if line.starts_with(b"~")
+        && let Some(expanded) = expand_tilde_word_bytes(line)
+    {
+        return Cow::Owned(expanded);
+    }
+    Cow::Borrowed(line)
 }
 
 fn current_shell_directory_bytes() -> Option<Vec<u8>> {
@@ -1232,7 +1235,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let raw: Vec<u8> = b"probe\x1b[2Jend".to_vec();
         let path = super::path_from_bytes(&raw).unwrap();
-        std::fs::write(dir.path().join(&path), b"x").unwrap();
+        std::fs::write(dir.path().join(path), b"x").unwrap();
         let word = dir
             .path()
             .join("probe")

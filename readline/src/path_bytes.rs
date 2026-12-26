@@ -1,6 +1,6 @@
 //! Filesystem names retain raw Unix bytes; other targets require UTF-8.
 use std::ffi::OsStr;
-use std::path::PathBuf;
+use std::path::Path;
 
 #[cfg(unix)]
 pub(crate) fn os_bytes(value: &OsStr) -> Option<&[u8]> {
@@ -18,13 +18,12 @@ pub(crate) fn os_bytes_owned(value: &OsStr) -> Option<Vec<u8>> {
 }
 
 #[cfg(unix)]
-pub(crate) fn path_from_bytes(bytes: &[u8]) -> Option<PathBuf> {
-    use std::ffi::OsString;
-    use std::os::unix::ffi::OsStringExt;
-    Some(PathBuf::from(OsString::from_vec(bytes.to_vec())))
+pub(crate) fn path_from_bytes(bytes: &[u8]) -> Option<&Path> {
+    use std::os::unix::ffi::OsStrExt;
+    Some(Path::new(OsStr::from_bytes(bytes)))
 }
 
 #[cfg(not(unix))]
-pub(crate) fn path_from_bytes(bytes: &[u8]) -> Option<PathBuf> {
-    std::str::from_utf8(bytes).ok().map(PathBuf::from)
+pub(crate) fn path_from_bytes(bytes: &[u8]) -> Option<&Path> {
+    std::str::from_utf8(bytes).ok().map(Path::new)
 }

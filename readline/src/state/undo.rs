@@ -281,6 +281,21 @@ impl EditorState {
         self.record_change(span.start, deleted, inserted);
     }
 
+    /// Each cased character in a counted vi `~` has its own inverse,
+    /// even when toggling the final character twice restores the line.
+    pub(crate) fn vi_toggle_case(&mut self, bytewise: bool) -> bool {
+        self.commit_pending_undo();
+        self.buffer
+            .toggle_case_with(bytewise, |start, deleted, inserted| {
+                self.undo.undo_stack.push(UndoRecord {
+                    start,
+                    deleted: deleted.to_vec(),
+                    inserted: inserted.to_vec(),
+                    undo_point: None,
+                });
+            })
+    }
+
     fn record_change(&mut self, start: usize, deleted: Vec<u8>, inserted: Vec<u8>) {
         if !deleted.is_empty() || !inserted.is_empty() {
             self.undo.undo_stack.push(UndoRecord {

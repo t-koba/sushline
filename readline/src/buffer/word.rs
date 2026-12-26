@@ -1070,52 +1070,50 @@ impl LineBuffer {
     /// no single-character mapping (such as `ß`) is left alone without
     /// ringing.
     pub fn toggle_case_at_point(&mut self, bytewise: bool) -> bool {
-        if bytewise {
-            let Some(byte) = self.as_bytes().get(self.point).copied() else {
+        self.toggle_case_with(bytewise, |_, _, _| {})
+    }
+
+    pub(crate) fn toggle_case_with(
+        &mut self,
+        bytewise: bool,
+        record: impl FnOnce(usize, &[u8], &[u8]),
+    ) -> bool {
+        let start = self.point;
+        let (end, replacement) = if bytewise {
+            let Some(&byte) = self.bytes.get(start) else {
                 return false;
             };
-            if !byte.is_ascii_alphabetic() {
-                if self.point + 1 < self.bytes.len() {
-                    self.point += 1;
-                    return false;
-                }
-                return true;
-            }
-            self.bytes[self.point] = if byte.is_ascii_lowercase() {
-                byte.to_ascii_uppercase()
-            } else {
-                byte.to_ascii_lowercase()
-            };
-            if self.point + 1 < self.bytes.len() {
-                self.point += 1;
-            }
-            return false;
-        }
-        let Some(ch) = self.char_at_point() else {
-            return false;
-        };
-        if !gnu_cased(ch) {
-            // Skip one uncased cluster, ringing only at the line edge.
-            let end = self.next_grapheme_boundary(self.point);
-            if end == self.bytes.len() {
-                return true;
-            }
-            self.point = end;
-            return false;
-        }
-        // GNU replaces the whole character, dropping any trailing marks.
-        let lower = gnu_lowercase_char(ch);
-        let replacement = if lower != ch {
-            lower
+            (
+                start + 1,
+                byte.is_ascii_alphabetic().then(|| char::from(byte ^ 0x20)),
+            )
         } else {
-            gnu_uppercase_char(ch)
+            let Some(ch) = self.char_at_point() else {
+                return false;
+            };
+            let replacement = gnu_cased(ch).then(|| {
+                let lower = gnu_lowercase_char(ch);
+                if lower != ch {
+                    lower
+                } else {
+                    gnu_uppercase_char(ch)
+                }
+            });
+            (self.next_grapheme_boundary(start), replacement)
         };
-        let start = self.point;
-        self.replace_char_at_point_bytes(replacement.encode_utf8(&mut [0; 4]).as_bytes());
-        if self.point == self.bytes.len() {
-            self.point = start;
+        let last = end == self.bytes.len();
+        if let Some(ch) = replacement {
+            let mut encoded = [0; 4];
+            let bytes = ch.encode_utf8(&mut encoded).as_bytes();
+            record(start, &self.bytes[start..end], bytes);
+            self.replace_range_bytes(start, end, bytes);
+            if last {
+                self.point = start;
+            }
+        } else if !last {
+            self.point = end;
         }
-        false
+        last && replacement.is_none()
     }
 
     /// Forward word.

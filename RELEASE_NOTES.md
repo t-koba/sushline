@@ -30,7 +30,8 @@
 - Vi `.` repeats pasted and quoted text literally, including newlines.
   After the first Escape or an insert-mode rubout or kill, it repeats the
   last insertion group. `R` repeats by character, not byte. After `P`, `3.`
-  puts three intact copies. Undo returns to the start of a repeated insertion.
+  puts three intact copies. Undo returns to the start of a repeated insertion
+  and steps through a counted `~` one letter at a time.
 - Keyboard macros replay typing, quoted input, pastes and history searches.
   Counts carry across prompts. Recursive rebinding stops playback without
   losing your next key. Inputrc macros can search and accept a match.

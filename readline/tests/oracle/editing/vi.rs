@@ -2487,45 +2487,6 @@ fn bash_and_sushline_vi_delete_rings_on_empty_line() {
 }
 
 #[test]
-fn bash_and_sushline_vi_change_case_counts_keep_point_on_final_character() {
-    // GNU repeats a counted `~` on the final character when point cannot
-    // advance, so even counts restore it and odd counts change it. Point must
-    // also stay on that character for a following `x`.
-    let inputrc = "set editing-mode vi";
-    let cases = [
-        ("once_at_start", "abc\x1b0~\r", "Abc", 0),
-        ("counted_from_start", "abc\x1b02~\r", "ABc", 0),
-        ("counted_mid_line", "abc\x1b0l2~\r", "aBC", 0),
-        ("final_twice", "abc\x1b0ll2~\r", "abc", 0),
-        ("final_thrice", "abc\x1b0ll3~\r", "abC", 0),
-        ("final_four_times", "abc\x1b0ll4~\r", "abc", 0),
-        ("final_five_times", "abc\x1b0ll5~\r", "abC", 0),
-        ("initial_point_count_two", "abc\x1b2~\r", "abc", 0),
-        ("initial_point_count_three", "abc\x1b3~\r", "abC", 0),
-        ("final_then_delete", "abc\x1b0ll~x\r", "ab", 0),
-        ("multibyte_counted", "a\u{e9}llo\x1b0~~~\r", "A\u{c9}Llo", 0),
-    ];
-    let mut ascii = Vec::new();
-    let mut utf8 = Vec::new();
-    for (context, keys, expected, bells) in cases {
-        let case = BatchedEditingCase {
-            context,
-            keys: keys.as_bytes().to_vec(),
-            expected: expected.as_bytes(),
-            expected_bells: Some(bells),
-        };
-        if keys.is_ascii() {
-            ascii.push(case);
-        } else {
-            utf8.push(case);
-        }
-    }
-    let cwd = std::path::Path::new("/");
-    assert_batched_editing_cases(cwd, inputrc, &[], &ascii);
-    assert_batched_editing_cases(cwd, inputrc, &[("LC_ALL", "C.UTF-8")], &utf8);
-}
-
-#[test]
 fn bash_and_sushline_vi_forward_char_stays_on_last_character() {
     // In vi command mode, forward-char cannot leave point past the final
     // character. Starting there rings once; a counted motion that only runs
@@ -5396,6 +5357,12 @@ fn bash_and_sushline_vi_change_case() {
         ("abc", "3~", "abZC", 0),
         ("abc", "4~", "abZc", 0),
         ("abc", "0~", "AZbc", 0),
+        ("abc", "0l2~", "aBZC", 0),
+        ("abc", "~x", "aZb", 0),
+        ("abc", "02~u", "AbZc", 0),
+        ("abc", "2~u", "abZC", 0),
+        ("a-b", "03~uu", "aZ-b", 0),
+        ("aéllo", "03~", "AÉLZlo", 0),
         ("abc", "0~.", "ABZc", 0),
         ("abc", "01~", "AZbc", 0),
         ("a1b", "0~", "AZ1b", 0),

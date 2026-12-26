@@ -507,16 +507,11 @@ where
         match command {
             "vi-change-case" => {
                 let bytewise = self.char_motion_is_bytewise();
-                state.record_undo();
                 let count = repeat_count(state.take_numeric_arg());
-                let mut rings = 0;
                 for _ in 0..count {
-                    if state.buffer.toggle_case_at_point(bytewise) {
-                        rings += 1;
+                    if state.vi_toggle_case(bytewise) {
+                        self.ding()?;
                     }
-                }
-                for _ in 0..rings {
-                    self.ding()?;
                 }
                 let change = state.vi_key_sequence_for_change(key);
                 state.set_vi_redo(change);

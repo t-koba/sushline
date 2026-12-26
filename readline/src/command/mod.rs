@@ -217,59 +217,7 @@ where
                 // prefix before any command in the expansion can consume it.
                 state.take_numeric_arg();
                 state.completion.menu_completion = None;
-                if state.macro_state.inputrc_macro_depth >= MAX_INPUTRC_MACRO_DEPTH {
-                    return Ok(EditorOutcome::MacroOverflow);
-                }
-                // Keyboard-macro recording captures nested inputrc expansions
-                // in execution order: the outer trigger is already recorded
-                // above, and the expansion below records nested triggers and
-                // every insert byte (typed runs still coalesce outside the
-                // expansion). Only keyboard-macro replay suppresses
-                // recording; inputrc depth only bypasses that coalescing.
-                state.macro_state.inputrc_macro_depth += 1;
-                let result = self.dispatch_macro_bytes(state, &text, &[], hooks);
-                state.macro_state.inputrc_macro_depth -= 1;
-                if !state.macro_state.replaying_macro {
-                    state.macro_state.last_recorded_self_insert = false;
-                }
-                let outcome = result?;
-                match outcome {
-                    EditorOutcome::MacroOverflow => {
-                        if state.macro_state.inputrc_macro_depth == 0 {
-                            // Outermost inputrc macro frame: abort every
-                            // active macro suffix, keep physical bytes queued
-                            // by the caller, and report the limit once.
-                            // Only the buffered key prefix can belong to the
-                            // discarded macro suffix, so clear that pending
-                            // dispatch state and leave other state intact.
-                            state.input.pending_key.clear();
-                            state.input.prefix_meta_command_len = 0;
-                            self.write_diagnostic_below_rendered_line(
-                                state,
-                                "readline: maximum macro execution nesting level exceeded",
-                            )?;
-                            self.ding()?;
-                            Ok(EditorOutcome::Continue)
-                        } else {
-                            Ok(EditorOutcome::MacroOverflow)
-                        }
-                    }
-                    EditorOutcome::MacroAborted => {
-                        if state.macro_state.inputrc_macro_depth == 0 {
-                            // Abort already rang once; discard the remaining
-                            // active macro suffixes without another bell or
-                            // diagnostic and keep physical bytes queued by
-                            // the caller. Only the buffered key prefix can
-                            // belong to the discarded macro suffix.
-                            state.input.pending_key.clear();
-                            state.input.prefix_meta_command_len = 0;
-                            Ok(EditorOutcome::Continue)
-                        } else {
-                            Ok(EditorOutcome::MacroAborted)
-                        }
-                    }
-                    outcome => Ok(outcome),
-                }
+                self.dispatch_macro_bytes(state, &text, &[], 1, hooks)
             }
             KeyBinding::ApplicationCommand(command) => {
                 self.apply_application_command(state, &command, key, hooks)

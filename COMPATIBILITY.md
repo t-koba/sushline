@@ -41,6 +41,8 @@ the oracle covers selected syntax and value cases, not general CRLF behavior. Se
 When recording a keyboard macro, consecutive ASCII self-inserts in one input batch group
 as GNU typeahead (only the first is recorded). Separately delivered keys, quoted input and
 non-ASCII bytes remain distinct so replay cannot truncate a multibyte character.
+Keyboard replay and inputrc macros share GNU’s 17-level nesting limit. Overflow
+discards the active expansions, not the remaining terminal input.
 
 ### Completion
 

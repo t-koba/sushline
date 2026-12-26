@@ -23,7 +23,7 @@ where
                 // preserves it for nested-start handling.
                 state.macro_state.last_keyboard_macro = None;
                 state.cancel_pending_command();
-                if state.macro_state.inputrc_macro_depth > 0 {
+                if state.macro_state.macro_depth > 0 {
                     return Ok(EditorOutcome::MacroAborted);
                 }
                 Ok(EditorOutcome::Continue)
@@ -56,18 +56,7 @@ where
                         }
                         return Ok(EditorOutcome::Continue);
                     }
-                    (|| -> Result<EditorOutcome, ReadlineError> {
-                        let mut outcome = EditorOutcome::Continue;
-                        for _ in 0..count as u32 {
-                            outcome = self.replay_macro_bytes(state, &macro_bytes, hooks)?;
-                            if state.input.interrupted
-                                || !matches!(outcome, EditorOutcome::Continue)
-                            {
-                                break;
-                            }
-                        }
-                        Ok(outcome)
-                    })()
+                    self.replay_macro_bytes(state, &macro_bytes, count as u32, hooks)
                 } else {
                     self.ding()?;
                     state.after_non_kill_command();
@@ -115,11 +104,7 @@ where
                 // The definition itself is the first execution. Reuse the
                 // existing whole-macro replay path for the remaining count.
                 state.numeric_arg = Some(count - 1);
-                let previous_replaying = state.macro_state.replaying_macro;
-                let outcome =
-                    self.apply_misc_command(state, EditCommand::CallLastKbdMacro, key, hooks);
-                state.macro_state.replaying_macro = previous_replaying;
-                outcome
+                self.apply_misc_command(state, EditCommand::CallLastKbdMacro, key, hooks)
             }
             EditCommand::UniversalArgument => {
                 // Explicit digit counts are already complete; only implicit
@@ -186,14 +171,13 @@ where
                 if let Some(macro_bytes) = previous_macro {
                     // The replayed bytes belong to the new definition, so
                     // this dispatch keeps recording them like GNU Readline.
-                    let outcome = self.dispatch_macro_bytes(
+                    self.dispatch_macro_bytes(
                         state,
                         &macro_bytes.bytes,
                         &macro_bytes.ends,
+                        1,
                         hooks,
-                    )?;
-                    state.macro_state.last_recorded_self_insert = false;
-                    Ok(outcome)
+                    )
                 } else {
                     Ok(EditorOutcome::Continue)
                 }

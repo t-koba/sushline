@@ -4,12 +4,12 @@ use crate::keymap::{EditCommand, KeyBinding};
 
 use super::EditorState;
 
-/// Maximum number of simultaneously active inputrc macro expansions.
+/// Maximum number of simultaneously active macro expansions.
 ///
 /// GNU Readline defines `MAX_MACRO_LEVEL` as 16 and rejects the push once
 /// `macro_level > MAX_MACRO_LEVEL`, so 17 nested macro inputs can be active
 /// while the 18th entry fails.
-pub(crate) const MAX_INPUTRC_MACRO_DEPTH: usize = 17;
+pub(crate) const MAX_MACRO_DEPTH: usize = 17;
 
 /// Raw keys for display and replay, with batch boundaries that distinguish
 /// standalone search exits from Meta prefixes.
@@ -34,7 +34,7 @@ pub(crate) struct MacroState {
     pub(crate) last_keyboard_macro: Option<Arc<MacroInput>>,
     pub(crate) replaying_macro: bool,
     pub(crate) last_recorded_self_insert: bool,
-    pub(crate) inputrc_macro_depth: usize,
+    pub(crate) macro_depth: usize,
     /// Start of a still-pending numeric prefix recorded in the active macro.
     pub(crate) numeric_arg_recording_start: Option<usize>,
 }
@@ -114,13 +114,13 @@ impl EditorState {
         }
 
         // Only group ASCII typeahead. Grouping arbitrary bytes could
-        // leave a lone UTF-8 lead byte in the recording. Nested inputrc
+        // leave a lone UTF-8 lead byte in the recording. Macro
         // expansions record every insert in execution order.
         let is_self_insert =
             matches!(binding, KeyBinding::Command(EditCommand::SelfInsert)) && key.is_ascii();
         if is_self_insert
             && self.macro_state.last_recorded_self_insert
-            && self.macro_state.inputrc_macro_depth == 0
+            && self.macro_state.macro_depth == 0
         {
             return;
         }

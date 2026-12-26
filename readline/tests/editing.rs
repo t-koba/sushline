@@ -1819,6 +1819,28 @@ fn keyboard_macros_replay_literal_input_and_query_exit_keys_once() {
 }
 
 #[test]
+fn rebound_keyboard_macro_aborts_recursion_and_keeps_physical_input() {
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(
+        b"\x18(q\x18)\r\x18eOK\r".to_vec(),
+    )]);
+    let mut editor = Editor::new(isolated_config(), terminal, History::new());
+    editor.read_line(Prompt::new(""), &mut ()).unwrap();
+    editor
+        .load_inputrc_str(r#""q": call-last-kbd-macro"#)
+        .unwrap();
+    let result = editor.read_line(Prompt::new(""), &mut ()).unwrap();
+    assert_eq!(result, ReadlineResult::Line(b"OK".to_vec()));
+    assert_eq!(
+        editor
+            .terminal()
+            .out
+            .matches("maximum macro execution nesting")
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn last_keyboard_macro_persists_across_reads_for_replay() {
     for (chunk, replay) in [(1, "abc"), (3, "a")] {
         let mut events = vec![TerminalEvent::Bytes(b"\x18(".to_vec())];

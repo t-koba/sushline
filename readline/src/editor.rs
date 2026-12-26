@@ -1382,9 +1382,9 @@ pub(crate) enum EditorOutcome {
     Accepted,
     /// Eof.
     Eof,
-    /// Inputrc macro nesting limit reached; unwinds active macro suffixes.
+    /// Macro nesting limit reached; unwinds active macro suffixes.
     MacroOverflow,
-    /// Abort inside an inputrc macro; unwinds active macro suffixes.
+    /// Abort inside a macro; unwinds active macro suffixes.
     MacroAborted,
 }
 

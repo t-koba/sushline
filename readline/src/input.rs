@@ -371,10 +371,58 @@ where
         }
     }
 
+    /// Replay uses current bindings, so a recorded key can itself call the
+    /// last keyboard macro. Count both kinds of expansion on the same stack.
+    pub(super) fn dispatch_macro_bytes(
+        &mut self,
+        state: &mut EditorState,
+        bytes: &[u8],
+        ends: &[usize],
+        count: u32,
+        hooks: &mut impl Hooks,
+    ) -> Result<EditorOutcome, ReadlineError> {
+        if state.macro_state.macro_depth >= MAX_MACRO_DEPTH {
+            return Ok(EditorOutcome::MacroOverflow);
+        }
+        state.macro_state.macro_depth += 1;
+        let mut result = Ok(EditorOutcome::Continue);
+        for _ in 0..count {
+            result = self.dispatch_macro_pass(state, bytes, ends, hooks);
+            if state.input.interrupted || !matches!(result, Ok(EditorOutcome::Continue)) {
+                break;
+            }
+        }
+        state.macro_state.macro_depth -= 1;
+        if !state.macro_state.replaying_macro {
+            state.macro_state.last_recorded_self_insert = false;
+        }
+        let outcome = result?;
+        if state.macro_state.macro_depth == 0
+            && matches!(
+                outcome,
+                EditorOutcome::MacroOverflow | EditorOutcome::MacroAborted
+            )
+        {
+            // Discard macro suffixes but keep physical input. Abort has
+            // already rung; only overflow needs a diagnostic and bell.
+            state.input.pending_key.clear();
+            state.input.prefix_meta_command_len = 0;
+            if matches!(outcome, EditorOutcome::MacroOverflow) {
+                self.write_diagnostic_below_rendered_line(
+                    state,
+                    "readline: maximum macro execution nesting level exceeded",
+                )?;
+                self.ding()?;
+            }
+            return Ok(EditorOutcome::Continue);
+        }
+        Ok(outcome)
+    }
+
     /// Dispatch a macro expansion one byte at a time, sharing the input stream
     /// with key requests. If a macro ends the read, resume its suffix in the
     /// next prompt, before the remaining terminal bytes.
-    pub(super) fn dispatch_macro_bytes(
+    fn dispatch_macro_pass(
         &mut self,
         state: &mut EditorState,
         bytes: &[u8],
@@ -424,11 +472,12 @@ where
         &mut self,
         state: &mut EditorState,
         input: &MacroInput,
+        count: u32,
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
         let previous_replaying = state.macro_state.replaying_macro;
         state.macro_state.replaying_macro = true;
-        let result = self.dispatch_macro_bytes(state, &input.bytes, &input.ends, hooks);
+        let result = self.dispatch_macro_bytes(state, &input.bytes, &input.ends, count, hooks);
         state.macro_state.replaying_macro = previous_replaying;
         result
     }

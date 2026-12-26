@@ -1599,7 +1599,7 @@ impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {
         let editor = &mut *self.cleanup.editor;
         if !editor.pending_macro_replay.bytes.is_empty() {
             let remaining = std::mem::take(&mut editor.pending_macro_replay);
-            let outcome = editor.replay_macro_bytes(&mut self.state, &remaining, hooks)?;
+            let outcome = editor.replay_macro_bytes(&mut self.state, &remaining, 1, hooks)?;
             if let Poll::Ready(result) = self.finish_pending_outcome(outcome, now)? {
                 return Ok(ControlFlow::Break(result));
             }

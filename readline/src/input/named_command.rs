@@ -233,13 +233,13 @@ where
             return Ok(());
         };
         let prefix = pending.query.as_bytes().to_vec();
-        let mut candidates: Vec<_> =
-            crate::keymap::bind_function_names(self.variable_is_on("sushline-vi-registers"))
-                .into_iter()
-                .map(str::as_bytes)
-                .filter(|name| name.starts_with(&prefix))
-                .map(<[u8]>::to_vec)
-                .collect();
+        let builtin_names =
+            crate::keymap::bind_function_names(self.variable_is_on("sushline-vi-registers"));
+        let builtins: Vec<&'static str> = builtin_names
+            .iter()
+            .copied()
+            .filter(|name| name.as_bytes().starts_with(prefix.as_slice()))
+            .collect();
         let (named, edited) = self.completion_hook(state, hooks, |hooks, editor| {
             hooks
                 .named_command_names(editor)
@@ -250,25 +250,32 @@ where
         if edited {
             return Ok(());
         }
-        candidates.extend(named);
         // GNU rings once for a completion with no candidate, as ordinary
         // completion does. An empty query has every name as a candidate, so
         // it stays silent.
-        if candidates.is_empty() {
+        if builtins.is_empty() && named.is_empty() {
             self.ding()?;
             return Ok(());
         }
         let common = crate::completion::display::longest_common_bytes_prefix(
-            candidates.iter().map(Vec::as_slice),
+            builtins
+                .iter()
+                .map(|name| name.as_bytes())
+                .chain(named.iter().map(Vec::as_slice)),
         );
         if let Some(common) = common
             && common.len() > prefix.len()
             && let Some(pending) = state.input.named_command.as_mut()
         {
             pending.query = String::from_utf8_lossy(common).into_owned();
-        } else if candidates.len() > 1 {
+        } else if builtins.len() + named.len() > 1 {
             // An ambiguous query that cannot extend must reveal the names it
             // matches, just as ordinary completion lists its candidates.
+            let mut candidates: Vec<Vec<u8>> = builtins
+                .iter()
+                .map(|name| name.as_bytes().to_vec())
+                .collect();
+            candidates.extend(named);
             let response = crate::completion::CompletionResponse {
                 common_prefix: None,
                 candidates: candidates

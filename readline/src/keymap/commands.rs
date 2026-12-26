@@ -216,13 +216,17 @@ pub(crate) fn is_bindable_function_name(value: &str) -> bool {
 /// Sushline-specific command enabled by the `sushline-vi-registers` variable.
 pub(crate) const SUSHLINE_VI_REGISTER_COMMAND: &str = "vi-set-register";
 
-pub(crate) fn bind_function_names(vi_registers_enabled: bool) -> Vec<&'static str> {
-    let mut names = BIND_FUNCTION_NAMES.to_vec();
+pub(crate) fn bind_function_names(
+    vi_registers_enabled: bool,
+) -> std::borrow::Cow<'static, [&'static str]> {
     if vi_registers_enabled {
+        let mut names = BIND_FUNCTION_NAMES.to_vec();
         names.push(SUSHLINE_VI_REGISTER_COMMAND);
         names.sort_unstable();
+        std::borrow::Cow::Owned(names)
+    } else {
+        std::borrow::Cow::Borrowed(BIND_FUNCTION_NAMES)
     }
-    names
 }
 
 /// GNU function-name groups whose members share one function identity;
@@ -251,7 +255,8 @@ pub(crate) fn canonical_bind_function_name(
         .map(|group| group[0])
         .or_else(|| {
             bind_function_names(vi_registers_enabled)
-                .into_iter()
+                .iter()
+                .copied()
                 .find(|name| name.eq_ignore_ascii_case(value))
         })
         .or_else(|| {

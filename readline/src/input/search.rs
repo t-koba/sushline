@@ -184,7 +184,7 @@ where
         let keep_match = search.query.is_empty() || keep_search_match(search, true);
         if !search.query.is_empty() {
             if !keep_match && !keep_failed_display {
-                state.buffer = LineBuffer::from_bytes(search.origin.line.clone());
+                state.buffer = LineBuffer::from_bytes(std::mem::take(&mut search.origin.line));
             }
             let point = if search.selection.is_draft()
                 && (search.scan.exhausted_draft_len.is_some() || search.scan.failed_line.is_some())
@@ -203,13 +203,24 @@ where
         }
         // A retained display still owns the undo list loaded by apply_search_match,
         // even though the failed query no longer has a match index.
-        if keep_match {
+        self.finish_isearch(state, search, keep_match);
+    }
+
+    fn finish_isearch(
+        &mut self,
+        state: &mut EditorState,
+        search: &mut ReverseSearchState,
+        commit_selection: bool,
+    ) {
+        if commit_selection {
             self.commit_isearch_cursor(state, search);
         } else {
             state.history_entry_index = search.origin.history_entry_index;
             state.undo = std::mem::take(&mut search.origin.undo);
         }
-        save_incremental_search(state, search);
+        state.search.last_incremental_search =
+            (!search.query.is_empty()).then(|| std::mem::take(&mut search.query));
+        state.search.last_incremental_search_direction = Some(search.direction);
         state.after_non_kill_command();
     }
 
@@ -561,27 +572,21 @@ where
             }
             b"\r" | b"\n" => {
                 state.search.quoted_pending = false;
-                let accepted = accept_search_line(state, &search, true);
+                let keep_match = keep_search_match(&search, true);
+                let accepted = accept_search_line(state, &mut search, keep_match);
                 state.buffer = LineBuffer::from_bytes(accepted.clone());
-                if keep_search_match(&search, true) {
-                    self.commit_isearch_cursor(state, &mut search);
-                } else {
-                    state.history_entry_index = search.origin.history_entry_index;
-                    state.undo = search.origin.undo.clone();
-                }
-                save_incremental_search(state, &search);
-                state.after_non_kill_command();
+                self.finish_isearch(state, &mut search, keep_match);
                 EditorOutcome::Accepted(accepted)
             }
             &[0x07] => {
                 state.search.quoted_pending = false;
-                state.buffer = LineBuffer::from_bytes(search.origin.line.clone());
-                state.buffer.set_point(search.origin.point);
                 if search.origin.history_entry_index.is_some() {
                     state.original_line = search.origin.line.clone();
                 }
+                state.buffer = LineBuffer::from_bytes(search.origin.line);
+                state.buffer.set_point(search.origin.point);
                 state.history_entry_index = search.origin.history_entry_index;
-                state.undo = search.origin.undo.clone();
+                state.undo = search.origin.undo;
                 state.after_non_kill_command();
                 EditorOutcome::Continue
             }
@@ -810,7 +815,8 @@ where
             } else {
                 // On stored entries an ordinary command, unlike a
                 // terminator, does not accept a retained failed query.
-                let accepted = accept_search_line(state, &search, false);
+                let keep_match = keep_search_match(&search, false);
+                let accepted = accept_search_line(state, &mut search, keep_match);
                 state.buffer = LineBuffer::from_bytes(accepted);
                 if let Some(line) = &search.selection.displayed_line {
                     let point = search
@@ -821,13 +827,9 @@ where
                             self.isearch_terminate_point(state.buffer.as_bytes(), &search)
                         });
                     state.buffer.set_point(point);
-                    self.commit_isearch_cursor(state, &mut search);
-                } else {
-                    state.history_entry_index = search.origin.history_entry_index;
-                    state.undo = search.origin.undo.clone();
                 }
-                save_incremental_search(state, &search);
-                state.after_non_kill_command();
+                let commit_selection = search.selection.displayed_line.is_some();
+                self.finish_isearch(state, &mut search, commit_selection);
             }
             if let Some(binding) = command_binding {
                 return self.apply_key_binding(state, binding, input, hooks);
@@ -1030,7 +1032,7 @@ where
                         .clone()
                         .unwrap_or_default()
                 } else {
-                    search.query.clone()
+                    search.query
                 };
                 // GNU bells once on empty or failed execute (patch 0 Bash
                 // 5.3 PTY oracle: `:`, `/`, `?` with `zzz` or empty all
@@ -1061,7 +1063,7 @@ where
                         ignore_case,
                         locale_lowercase.as_ref(),
                     )
-                    .map(|found| (found.entry_index, found.line_bytes.clone()))
+                    .map(|found| (found.entry_index, found.line_bytes))
                 };
                 let found_index = found.as_ref().map(|(index, _)| *index);
                 if let Some((index, line)) = found {
@@ -1139,21 +1141,16 @@ fn keep_search_match(search: &ReverseSearchState, keep_failed_query: bool) -> bo
 
 fn accept_search_line(
     state: &EditorState,
-    search: &ReverseSearchState,
-    keep_failed_query: bool,
+    search: &mut ReverseSearchState,
+    keep_match: bool,
 ) -> Vec<u8> {
-    if keep_search_match(search, keep_failed_query) {
+    if keep_match {
         // A match on the buffer's own entry preserves its live edit, which
         // may be newer than the line stored in the search result. A failed
         // query extension likewise keeps the displayed line on accept;
         // Ctrl-G still restores the original line.
         state.buffer.as_bytes().to_vec()
     } else {
-        search.origin.line.clone()
+        std::mem::take(&mut search.origin.line)
     }
-}
-
-fn save_incremental_search(state: &mut EditorState, search: &ReverseSearchState) {
-    state.search.last_incremental_search = (!search.query.is_empty()).then(|| search.query.clone());
-    state.search.last_incremental_search_direction = Some(search.direction);
 }

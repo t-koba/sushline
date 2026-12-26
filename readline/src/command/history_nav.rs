@@ -5,6 +5,54 @@ impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {
+    fn start_incremental_search(
+        &mut self,
+        state: &mut EditorState,
+        direction: SearchDirection,
+    ) -> Result<EditorOutcome, ReadlineError> {
+        if let Some(search) = state.search.reverse_search.take() {
+            return self.repeat_reverse_search(state, search, direction);
+        }
+        state.search.quoted_pending = false;
+        state.search.non_incremental_search = None;
+        let edited_entry_at_start = self.commit_history_edit_before_search(state);
+        self.discard_recalled_entry_undo(state);
+        state.search.reverse_search = Some(ReverseSearchState {
+            direction,
+            origin: SearchOrigin {
+                line: state.buffer.as_bytes().to_vec(),
+                point: state.buffer.point(),
+                history_pos: self.history.where_history(),
+                history_entry_index: state.history_entry_index,
+                undo: state.undo.clone(),
+                edited_entry_at_start,
+            },
+            ..Default::default()
+        });
+        state.kill.last_was_kill = false;
+        state.kill.last_yank = None;
+        Ok(EditorOutcome::Continue)
+    }
+
+    pub(super) fn start_non_incremental_search(
+        &self,
+        state: &mut EditorState,
+        direction: SearchDirection,
+        vi: bool,
+    ) {
+        state.search.quoted_pending = false;
+        state.search.reverse_search = None;
+        state.search.non_incremental_search = Some(NonIncrementalSearchState {
+            query: Vec::new(),
+            direction,
+            original_line: state.buffer.as_bytes().to_vec(),
+            original_history_pos: self.history.where_history(),
+            original_history_entry_index: state.history_entry_index,
+            original_undo: state.undo.clone(),
+            vi,
+        });
+    }
+
     pub(super) fn apply_history_nav_command(
         &mut self,
         state: &mut EditorState,
@@ -218,33 +266,7 @@ where
                 Ok(EditorOutcome::Continue)
             }
             EditCommand::ReverseSearchHistory => {
-                if state.search.reverse_search.is_some() {
-                    let Some(search) = state.search.reverse_search.take() else {
-                        return Ok(EditorOutcome::Continue);
-                    };
-                    return self.repeat_reverse_search(state, search, SearchDirection::Backward);
-                }
-                state.search.quoted_pending = false;
-                state.search.non_incremental_search = None;
-                let edited_entry = self.commit_history_edit_before_search(state);
-                self.discard_recalled_entry_undo(state);
-                let original_point = state.buffer.point();
-                let original_history_pos = self.history.where_history();
-                state.search.reverse_search = Some(ReverseSearchState {
-                    direction: SearchDirection::Backward,
-                    origin: SearchOrigin {
-                        line: state.buffer.as_bytes().to_vec(),
-                        point: original_point,
-                        history_pos: original_history_pos,
-                        history_entry_index: state.history_entry_index,
-                        undo: state.undo.clone(),
-                        edited_entry_at_start: edited_entry,
-                    },
-                    ..Default::default()
-                });
-                state.kill.last_was_kill = false;
-                state.kill.last_yank = None;
-                Ok(EditorOutcome::Continue)
+                self.start_incremental_search(state, SearchDirection::Backward)
             }
             _ => unreachable!("command group mismatch"),
         }
@@ -347,32 +369,7 @@ where
                 state.after_non_kill_command();
             }
             "forward-search-history" => {
-                if state.search.reverse_search.is_some() {
-                    let Some(search) = state.search.reverse_search.take() else {
-                        return Ok(EditorOutcome::Continue);
-                    };
-                    return self.repeat_reverse_search(state, search, SearchDirection::Forward);
-                }
-                state.search.quoted_pending = false;
-                state.search.non_incremental_search = None;
-                let edited_entry = self.commit_history_edit_before_search(state);
-                self.discard_recalled_entry_undo(state);
-                let original_point = state.buffer.point();
-                let original_history_pos = self.history.where_history();
-                state.search.reverse_search = Some(ReverseSearchState {
-                    direction: SearchDirection::Forward,
-                    origin: SearchOrigin {
-                        line: state.buffer.as_bytes().to_vec(),
-                        point: original_point,
-                        history_pos: original_history_pos,
-                        history_entry_index: state.history_entry_index,
-                        undo: state.undo.clone(),
-                        edited_entry_at_start: edited_entry,
-                    },
-                    ..Default::default()
-                });
-                state.kill.last_was_kill = false;
-                state.kill.last_yank = None;
+                return self.start_incremental_search(state, SearchDirection::Forward);
             }
             "history-substring-search-forward" | "history-substring-search-backward" => {
                 let forward = command == "history-substring-search-forward";
@@ -443,21 +440,12 @@ where
                 }
             }
             "non-incremental-forward-search-history" | "non-incremental-reverse-search-history" => {
-                state.search.quoted_pending = false;
-                state.search.reverse_search = None;
-                state.search.non_incremental_search = Some(NonIncrementalSearchState {
-                    query: Vec::new(),
-                    direction: if command == "non-incremental-forward-search-history" {
-                        SearchDirection::Forward
-                    } else {
-                        SearchDirection::Backward
-                    },
-                    original_line: state.buffer.as_bytes().to_vec(),
-                    original_history_pos: self.history.where_history(),
-                    original_history_entry_index: state.history_entry_index,
-                    original_undo: state.undo.clone(),
-                    vi: false,
-                });
+                let direction = if command == "non-incremental-forward-search-history" {
+                    SearchDirection::Forward
+                } else {
+                    SearchDirection::Backward
+                };
+                self.start_non_incremental_search(state, direction, false);
                 state.after_non_kill_command();
             }
             "non-incremental-forward-search-history-again"

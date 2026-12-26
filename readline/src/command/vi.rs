@@ -869,22 +869,12 @@ where
                 // GNU vi `/`/`?` is non-incremental (patch 0 Bash 5.3 PTY
                 // oracle): the prompt shows `/query`/`?query`, the line stays
                 // hidden until Enter executes, and a second Enter accepts.
-                state.search.quoted_pending = false;
-                state.search.reverse_search = None;
-                let original_history_pos = self.history.where_history();
-                state.search.non_incremental_search = Some(NonIncrementalSearchState {
-                    query: Vec::new(),
-                    direction: if key == b"?" {
-                        SearchDirection::Forward
-                    } else {
-                        SearchDirection::Backward
-                    },
-                    original_line: state.buffer.as_bytes().to_vec(),
-                    original_history_pos,
-                    original_history_entry_index: state.history_entry_index,
-                    original_undo: state.undo.clone(),
-                    vi: true,
-                });
+                let direction = if key == b"?" {
+                    SearchDirection::Forward
+                } else {
+                    SearchDirection::Backward
+                };
+                self.start_non_incremental_search(state, direction, true);
                 state.kill.last_was_kill = false;
                 state.kill.last_yank = None;
             }

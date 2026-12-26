@@ -9,6 +9,8 @@
 
 ## Editing and replay
 
+- Emacs overwrite mode no longer makes a separate copy of each replaced
+  character.
 - Character-limited reads no longer recount the entire line after every
   character typed at the end.
 - Bracketed paste inserts once, even with a numeric prefix or in overwrite

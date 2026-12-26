@@ -811,27 +811,13 @@ where
                 // while a single quoted byte is inserted. Non-bytewise modes keep
                 // whole-character overwrite.
                 if bytewise && raw_overwrite {
-                    let end = (start + bytes.len()).min(state.buffer.as_bytes().len());
-                    let replaced = state.buffer.as_bytes()[start..end].to_vec();
-                    self.overwrite_bytes_bytewise(state, bytes);
-                    state.record_overwrite_step(start, replaced, bytes);
+                    state.overwrite_raw(bytes);
                 } else if !bytewise {
-                    for byte in bytes {
-                        let point = state.buffer.byte_point();
-                        let end = state
-                            .buffer
-                            .next_boundary(point)
-                            .unwrap_or(state.buffer.as_bytes().len());
-                        let replaced = state.buffer.as_bytes()[point..end].to_vec();
-                        if point < state.buffer.len_bytes() {
-                            let _ = state.buffer.delete_char_bytes();
-                        }
-                        state.buffer.replace_range_bytes(point, point, &[*byte]);
-                        state.record_overwrite_step(point, replaced, &[*byte]);
+                    for &byte in bytes {
+                        state.overwrite_character(&[byte]);
                     }
                 } else {
-                    state.buffer.insert_bytes(bytes);
-                    state.record_overwrite_step(start, Vec::new(), bytes);
+                    state.overwrite_step(start, bytes);
                 }
             }
             if bytewise && raw_overwrite {

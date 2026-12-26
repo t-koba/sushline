@@ -309,20 +309,34 @@ impl EditorState {
         self.overwrite_mode = false;
     }
 
-    /// Remember one typed unit so backspace can restore what it replaced.
-    pub(crate) fn record_overwrite_step(
-        &mut self,
-        start: usize,
-        replaced: Vec<u8>,
-        inserted: &[u8],
-    ) {
+    pub(crate) fn overwrite_character(&mut self, bytes: &[u8]) {
+        let end = self
+            .buffer
+            .next_boundary(self.buffer.point())
+            .unwrap_or(self.buffer.len_bytes());
+        self.overwrite_step(end, bytes);
+    }
+
+    pub(crate) fn overwrite_raw(&mut self, bytes: &[u8]) {
+        let end = (self.buffer.point() + bytes.len()).min(self.buffer.len_bytes());
+        self.overwrite_step(end, bytes);
+    }
+
+    /// Apply one typed unit. Only vi replace needs the old bytes for Backspace.
+    pub(crate) fn overwrite_step(&mut self, end: usize, inserted: &[u8]) {
+        let start = self.buffer.point();
         if self.overwrite_tracking {
             self.overwrite_steps.push(OverwriteStep {
                 start,
-                replaced,
+                replaced: self.buffer.as_bytes()[start..end].to_vec(),
                 inserted_len: inserted.len(),
                 units: 1,
             });
+        }
+        if start == end {
+            self.buffer.insert_bytes(inserted);
+        } else {
+            self.buffer.replace_range_bytes(start, end, inserted);
         }
     }
 

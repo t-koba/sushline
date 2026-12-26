@@ -24,22 +24,6 @@ where
             == *byte
     }
 
-    /// Overwrite raw bytes one at a time when byte motion is in effect;
-    /// otherwise callers keep their whole-character overwrite path.
-    pub(crate) fn overwrite_bytes_bytewise(&self, state: &mut EditorState, bytes: &[u8]) {
-        if !self.char_motion_is_bytewise() {
-            return;
-        }
-        for &byte in bytes {
-            let point = state.buffer.point();
-            if point < state.buffer.len_bytes() {
-                state.buffer.replace_range_bytes(point, point + 1, &[byte]);
-            } else {
-                state.buffer.insert_bytes(&[byte]);
-            }
-        }
-    }
-
     pub(super) fn apply_editing_command(
         &mut self,
         state: &mut EditorState,
@@ -206,61 +190,31 @@ where
                         state.mark_noop_undo_if_unchanged();
                     }
                 } else if let Some(text) = text {
+                    let bytewise = self.char_motion_is_bytewise();
                     for _ in 0..count {
-                        for ch in text.chars() {
-                            if !ch.is_control() {
-                                let mut encoded = [0u8; 4];
-                                let bytes = ch.encode_utf8(&mut encoded).as_bytes();
-                                let start = state.buffer.byte_point();
-                                if start < state.buffer.len_bytes() {
-                                    if self.char_motion_is_bytewise() {
-                                        // GNU tracks each raw byte of a
-                                        // multibyte key as its own replace
-                                        // step, including bytes appended past
-                                        // the original line end.
-                                        for &byte in bytes {
-                                            let at = state.buffer.byte_point();
-                                            let end = (at + 1).min(state.buffer.as_bytes().len());
-                                            let replaced =
-                                                state.buffer.as_bytes()[at..end].to_vec();
-                                            self.overwrite_bytes_bytewise(state, &[byte]);
-                                            state.record_overwrite_step(at, replaced, &[byte]);
-                                        }
-                                    } else {
-                                        // GNU replaces the whole grapheme in
-                                        // UTF-8 mode: writing, advancing and
-                                        // undo recording must use one range.
-                                        let end = state
-                                            .buffer
-                                            .next_boundary(start)
-                                            .unwrap_or_else(|| state.buffer.len_bytes());
-                                        let replaced = state.buffer.as_bytes()[start..end].to_vec();
-                                        state.buffer.replace_range_bytes(start, end, bytes);
-                                        state.buffer.set_point(start + bytes.len());
-                                        state.record_overwrite_step(start, replaced, bytes);
-                                    }
-                                } else {
-                                    state.buffer.insert_char(ch);
-                                    state.record_overwrite_step(start, Vec::new(), bytes);
+                        for ch in text.chars().filter(|ch| !ch.is_control()) {
+                            let mut encoded = [0u8; 4];
+                            let bytes = ch.encode_utf8(&mut encoded).as_bytes();
+                            // A key starting inside the line in byte mode has
+                            // one step per byte, even if it crosses the end.
+                            if bytewise && state.buffer.point() < state.buffer.len_bytes() {
+                                for &byte in bytes {
+                                    state.overwrite_raw(&[byte]);
                                 }
-                                state.mark_noop_undo_if_unchanged();
+                            } else {
+                                state.overwrite_character(bytes);
                             }
+                            state.mark_noop_undo_if_unchanged();
                         }
                     }
                 } else if self.char_motion_is_bytewise() {
                     for _ in 0..count {
-                        let start = state.buffer.byte_point();
-                        let end = (start + key.len()).min(state.buffer.len_bytes());
-                        let replaced = state.buffer.as_bytes()[start..end].to_vec();
-                        self.overwrite_bytes_bytewise(state, key);
-                        state.record_overwrite_step(start, replaced, key);
+                        state.overwrite_raw(key);
                     }
                     state.mark_noop_undo_if_unchanged();
                 } else {
                     for _ in 0..count {
-                        let start = state.buffer.byte_point();
-                        state.buffer.insert_bytes(key);
-                        state.record_overwrite_step(start, Vec::new(), key);
+                        state.overwrite_step(state.buffer.point(), key);
                     }
                 }
                 state.record_vi_insert_bytes(key);

@@ -666,7 +666,8 @@ fn capped_load_matches_unbounded_streaming_import() {
         fs::write(&path, fixture.bytes).unwrap();
         let lines = HistoryLines::new(fs::File::open(&path).unwrap(), fixture.options).unwrap();
         let (full, leading_full) = if fixture.options.multiline == HistoryMultiline::Joined {
-            let (records, _, leading_unmarked) = read_history_joined(lines, None).unwrap();
+            let (records, _, leading_unmarked) =
+                read_history_joined(lines, Default::default(), None).unwrap();
             (records, leading_unmarked)
         } else {
             (read_history_per_line_records(lines).unwrap(), false)

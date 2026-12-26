@@ -178,7 +178,7 @@ impl History {
         if options.multiline == HistoryMultiline::PerLine {
             history.import_per_line_file(lines)?;
         } else {
-            let (records, _, _) = read_history_joined(lines, None)?;
+            let (records, _, _) = read_history_joined(lines, Selection::default(), None)?;
             history.import_records(records, None);
         }
         Ok(history)
@@ -446,24 +446,15 @@ impl History {
         // Even a suffix can switch the default grouping based on file line one.
         let lines = HistoryLines::new(file, options)?;
         let ml_after = self.transitioned_counter(options.write_timestamps, lines.leading_timestamp);
-        let (from, to) = range.unwrap_or((0, None));
-        let gnu_edge = options.range_policy == HistoryRangePolicy::GnuReadline83
-            && to.is_some_and(|to| to <= from);
-        let count = if gnu_edge { 1 } else { range_count(from, to) };
-        let limit = to
-            .filter(|to| gnu_edge || *to >= from)
-            .map(|_| from.saturating_add(count));
+        let selection = Selection::new(range, options.range_policy);
         if explicit.is_none() && ml_after != 0 {
             options.multiline = HistoryMultiline::Joined;
         }
         let retain = effective_retained_limit(max_entries, self.max_entries);
         match options.multiline {
             HistoryMultiline::Joined => {
-                let (records, total, first_unmarked) = if range.is_some() {
-                    read_history_range_joined_stream(lines, from, count, limit, retain, gnu_edge)?
-                } else {
-                    read_history_joined(lines, retain)?
-                };
+                let (records, total, first_unmarked) =
+                    read_history_joined(lines, selection, retain)?;
                 if let Some(cap) = retain {
                     self.import_joined_suffix(records, total, first_unmarked, cap, max_entries);
                 } else {
@@ -471,8 +462,7 @@ impl History {
                 }
             }
             HistoryMultiline::PerLine => {
-                let (records, total) =
-                    read_history_per_line_stream(lines, from, limit, retain, gnu_edge)?;
+                let (records, total) = read_history_per_line_stream(lines, selection, retain)?;
                 if total > records.len() {
                     self.account_omitted_import(
                         self.entries.len(),
@@ -605,11 +595,36 @@ impl History {
     }
 }
 
-fn range_count(from: usize, to: Option<usize>) -> usize {
-    match to {
-        None => usize::MAX,
-        Some(to) if to < from => usize::MAX,
-        Some(to) => to.saturating_sub(from).max(1),
+/// Physical command-line bounds. An explicit suffix still uses range
+/// semantics for trailing blanks, unlike a full-file import.
+#[derive(Default)]
+pub(super) struct Selection {
+    from: usize,
+    end: Option<usize>,
+    stop_at_start: bool,
+    ranged: bool,
+}
+
+impl Selection {
+    fn new(range: Option<(usize, Option<usize>)>, policy: HistoryRangePolicy) -> Self {
+        let Some((from, to)) = range else {
+            return Self::default();
+        };
+        let stop_at_start =
+            policy == HistoryRangePolicy::GnuReadline83 && to.is_some_and(|end| end <= from);
+        let end = to
+            .filter(|&end| stop_at_start || end >= from)
+            .map(|end| end.max(from.saturating_add(1)));
+        Self {
+            from,
+            end,
+            stop_at_start,
+            ranged: true,
+        }
+    }
+
+    fn includes_more(&self, commands: usize) -> bool {
+        self.end.is_none_or(|end| commands < end)
     }
 }
 
@@ -790,363 +805,129 @@ fn retain_history_suffix(
     suffix.push_back((entry, timestamp));
 }
 
-/// Store one completed Joined entry using the caller's retention policy.
-///
-/// A capped load recycles buffers through [`retain_history_suffix`]; an
-/// unbounded load moves each completed entry directly into its result.
-fn retain_joined_entry(
-    records: &mut Vec<HistoryFileRecord>,
-    suffix: &mut VecDeque<HistoryFileRecord>,
-    joined: &mut Vec<u8>,
+/// One block between timestamp records. A selected plain blank starts a
+/// block, so the byte length alone cannot tell us whether to emit it.
+#[derive(Default)]
+struct JoinedBlock {
     timestamp: Option<Vec<u8>>,
-    retain_limit: Option<usize>,
-) {
-    if let Some(limit) = retain_limit {
-        retain_history_suffix(suffix, joined, timestamp, limit);
-    } else {
-        records.push((std::mem::take(joined), timestamp));
-    }
+    skipped: bool,
+    bytes: Vec<u8>,
+    started: bool,
+    pending_blanks: usize,
 }
 
-/// Stream Joined history grouping with either unbounded retention or a capped
-/// suffix. Timestamp records open entries; following physical lines form one
-/// entry with leading timestamped blanks dropped and interior blanks preserved,
-/// while leading undelimited lines form one plain entry. Timestamp-only blocks
-/// carry no entry.
-///
-/// A zero retention limit still scans through EOF for totals and timestamp
-/// detection but retains no payload. Capped reads retain only the requested
-/// suffix plus one in-progress entry and recycle fitting buffers; unbounded
-/// reads move completed entries into the result without retaining physical
-/// blocks alongside them.
-///
-/// Returns retained records, total grouped entries for omit accounting, and whether the first grouped entry
-/// came from the undelimited leading block for continuation-merge accounting.
+/// Count all selected groups even when retaining only a suffix. Report
+/// whether the first group continues a resident entry (no leading stamp).
 pub(super) fn read_history_joined(
     lines: HistoryLines,
-    retain_limit: Option<usize>,
+    selection: Selection,
+    retain: Option<usize>,
 ) -> io::Result<(Vec<HistoryFileRecord>, usize, bool)> {
-    let mut records: Vec<HistoryFileRecord> = Vec::new();
-    let mut suffix: VecDeque<HistoryFileRecord> = VecDeque::new();
-    let mut total_records = 0usize;
-    let mut first_full_unmarked = false;
-    let mut joined: Vec<u8> = Vec::new();
-    let mut pending: Option<Vec<u8>> = None;
-    // Byte length alone cannot distinguish one plain blank line from no lines.
-    let mut started = false;
-    let timestamp_marker = lines.marker;
-    lines.scan(|line| {
-        match line {
-            HistoryLine::Timestamp(next) => {
-                if started {
-                    total_records = total_records.saturating_add(1);
-                    if total_records == 1 {
-                        first_full_unmarked = pending.is_none();
-                    }
-                    retain_joined_entry(
-                        &mut records,
-                        &mut suffix,
-                        &mut joined,
-                        pending.take(),
-                        retain_limit,
-                    );
-                    started = false;
-                }
-                // With no retained payload the marker still identifies a
-                // timestamped block without keeping its bytes alive.
-                pending = Some(if retain_limit == Some(0) {
-                    Vec::new()
-                } else {
-                    next
-                });
-            }
-            HistoryLine::Command(line) => {
-                // Leading blanks of a timestamped block carry no entry; plain
-                // leading blanks still start the undelimited entry.
-                if !started && pending.is_some() && line.is_empty() {
-                    return true;
-                }
-                if retain_limit != Some(0) {
-                    if started {
-                        joined.push(b'\n');
-                    }
-                    joined.extend_from_slice(line);
-                }
-                started = true;
-            }
-        }
-        true
-    })?;
-    if started {
-        total_records = total_records.saturating_add(1);
-        if total_records == 1 {
-            first_full_unmarked = pending.is_none();
-        }
-        retain_joined_entry(
-            &mut records,
-            &mut suffix,
-            &mut joined,
-            pending.take(),
-            retain_limit,
-        );
-    }
-    if retain_limit.is_some() {
-        records = suffix.into_iter().collect();
-    }
-    fill_missing_timestamps(&mut records, timestamp_marker);
-    Ok((records, total_records, first_full_unmarked))
-}
-
-/// Stream a PerLine range without materializing physical blocks.
-///
-/// `from`/`range_end` carry the requested physical command-line
-/// bounds (`range_end` is `from + count` when bounded, `None` for an explicit
-/// suffix); `stop_at_start` is the GNU edge
-/// stop. `retain` is the effective retained limit (`Some` for capped suffix
-/// retention, `None` for unbounded). Only the retained suffix plus one scan
-/// line is held; `total` counts all selected entries for omit accounting.
-fn read_history_per_line_stream(
-    lines: HistoryLines,
-    from: usize,
-    range_end: Option<usize>,
-    retain: Option<usize>,
-    stop_at_start: bool,
-) -> io::Result<(Vec<HistoryFileRecord>, usize)> {
-    let mut suffix: VecDeque<HistoryFileRecord> = VecDeque::new();
-    let mut unbounded: Vec<HistoryFileRecord> = Vec::new();
-    let mut total = 0usize;
-    let mut commands = 0usize;
-    let mut current_timestamp: Option<Vec<u8>> = None;
-    let marker = lines.marker;
-    lines.scan(|line| match line {
-        HistoryLine::Timestamp(timestamp) => {
-            if stop_at_start && commands == from {
-                return false;
-            }
-            current_timestamp = Some(timestamp);
-            true
-        }
-        HistoryLine::Command(line) => {
-            if range_end.is_some_and(|end| commands >= end) {
-                return false;
-            }
-            if !line.is_empty() {
-                // Only the first nonblank command carries the timestamp,
-                // including when that command precedes the selected range.
-                let attached = current_timestamp.take();
-                if commands >= from {
-                    total = total.saturating_add(1);
-                    if let Some(limit) = retain {
-                        retain_history_suffix(&mut suffix, line, attached, limit);
-                    } else {
-                        unbounded.push((std::mem::take(line), attached));
-                    }
-                }
-            }
-            commands = commands.saturating_add(1);
-            !range_end.is_some_and(|end| commands >= end)
-        }
-    })?;
-    let mut records: Vec<HistoryFileRecord> = if retain.is_some() {
-        suffix.into_iter().collect()
-    } else {
-        unbounded
-    };
-    fill_missing_timestamps(&mut records, marker);
-    Ok((records, total))
-}
-
-/// Flush one Joined range block into the retained suffix or unbounded output.
-///
-/// `cur_timestamp.is_none()` identifies the leading undelimited block (its
-/// flag is true); timestamped blocks carry flag false. `range_count` (1 for
-/// the GNU single-position edge) enables the blank-only empty entry; trailing
-/// blanks in timestamped blocks are dropped by discarding the pending count.
-#[allow(clippy::too_many_arguments)]
-fn flush_range_joined_block(
-    cur_timestamp: &Option<Vec<u8>>,
-    cur_skipped: bool,
-    cur_joined: &mut Vec<u8>,
-    cur_started: bool,
-    cur_in_range: usize,
-    range_count: usize,
-    retain: Option<usize>,
-    total: &mut usize,
-    first_unmarked: &mut bool,
-    suffix: &mut VecDeque<HistoryFileRecord>,
-    unbounded: &mut Vec<HistoryFileRecord>,
-) {
-    let is_first = *total == 0;
-    if cur_timestamp.is_none() {
-        if !cur_started {
-            return;
-        }
-        *total = total.saturating_add(1);
-        if is_first {
-            *first_unmarked = true;
-        }
-        if let Some(limit) = retain {
-            if limit == 0 {
-                cur_joined.clear();
-            } else {
-                retain_history_suffix(suffix, cur_joined, None, limit);
-            }
-        } else {
-            unbounded.push((std::mem::take(cur_joined), None));
-        }
-        return;
-    }
-    if cur_started {
-        *total = total.saturating_add(1);
-        if let Some(limit) = retain {
-            if limit == 0 {
-                cur_joined.clear();
-            } else {
-                let timestamp = if !cur_skipped {
-                    cur_timestamp.clone()
-                } else {
-                    None
-                };
-                retain_history_suffix(suffix, cur_joined, timestamp, limit);
-            }
-        } else {
-            let timestamp = if !cur_skipped {
-                cur_timestamp.clone()
-            } else {
-                None
-            };
-            unbounded.push((std::mem::take(cur_joined), timestamp));
-        }
-        return;
-    }
-    if range_count == 1 && cur_in_range == 1 {
-        *total = total.saturating_add(1);
-        if let Some(limit) = retain {
-            if limit == 0 {
-                cur_joined.clear();
-            } else {
-                retain_history_suffix(suffix, cur_joined, None, limit);
-            }
-        } else {
-            unbounded.push((Vec::new(), None));
-        }
-    }
-}
-
-/// Stream a Joined range without materializing physical blocks.
-///
-/// The selection and retention parameters mirror
-/// `read_history_per_line_stream`, with `first_unmarked` reporting
-/// whether the first grouped entry overall came from the undelimited leading
-/// block (for continuation-merge accounting). Only the retained suffix plus
-/// one in-progress joined block is held.
-fn read_history_range_joined_stream(
-    lines: HistoryLines,
-    from: usize,
-    count: usize,
-    range_end: Option<usize>,
-    retain: Option<usize>,
-    stop_at_start: bool,
-) -> io::Result<(Vec<HistoryFileRecord>, usize, bool)> {
-    let mut suffix: VecDeque<HistoryFileRecord> = VecDeque::new();
-    let mut unbounded: Vec<HistoryFileRecord> = Vec::new();
+    let limit = retain.unwrap_or(usize::MAX);
+    let mut suffix = VecDeque::new();
     let mut total = 0usize;
     let mut first_unmarked = false;
+    let mut block = JoinedBlock::default();
     let mut commands = 0usize;
-    let mut cur_timestamp: Option<Vec<u8>> = None;
-    let mut cur_skipped = false;
-    let mut cur_joined: Vec<u8> = Vec::new();
-    let mut cur_started = false;
-    let mut cur_pending = 0usize;
-    let mut cur_in_range = 0usize;
+    let marker = lines.marker;
+    let single = selection.end.is_some_and(|end| end - selection.from == 1);
+    let mut flush = |block: &mut JoinedBlock| {
+        // A one-position range selecting a timestamped blank emits one
+        // empty entry without the stamp, not a plain continuation.
+        if block.started || (single && block.pending_blanks != 0) {
+            if total == 0 {
+                first_unmarked = block.timestamp.is_none();
+            }
+            total = total.saturating_add(1);
+            let stamp = block
+                .timestamp
+                .take()
+                .filter(|_| block.started && !block.skipped);
+            retain_history_suffix(&mut suffix, &mut block.bytes, stamp, limit);
+        }
+    };
+    lines.scan(|line| match line {
+        HistoryLine::Timestamp(timestamp) => {
+            flush(&mut block);
+            block = JoinedBlock {
+                timestamp: Some(if limit == 0 { Vec::new() } else { timestamp }),
+                bytes: std::mem::take(&mut block.bytes),
+                ..Default::default()
+            };
+            !(selection.stop_at_start && commands == selection.from)
+        }
+        HistoryLine::Command(line) => {
+            if commands < selection.from {
+                block.skipped |= !line.is_empty();
+            } else if block.timestamp.is_some()
+                && line.is_empty()
+                && (!block.started || selection.ranged)
+            {
+                // Ranges keep only interior blanks in timestamped groups.
+                // Full reads keep trailing blanks too. Both skip leading ones.
+                block.pending_blanks = block.pending_blanks.saturating_add(1);
+            } else {
+                if limit != 0 {
+                    if block.started {
+                        block.bytes.resize(
+                            block.bytes.len().saturating_add(block.pending_blanks),
+                            b'\n',
+                        );
+                        block.bytes.push(b'\n');
+                    }
+                    if block.bytes.capacity() == 0 {
+                        std::mem::swap(&mut block.bytes, line);
+                    } else {
+                        block.bytes.extend_from_slice(line);
+                    }
+                }
+                block.started = true;
+                block.pending_blanks = 0;
+            }
+            commands = commands.saturating_add(1);
+            selection.includes_more(commands)
+        }
+    })?;
+    flush(&mut block);
+    let mut records = Vec::from(suffix);
+    fill_missing_timestamps(&mut records, marker);
+    Ok((records, total, first_unmarked))
+}
+
+fn read_history_per_line_stream(
+    lines: HistoryLines,
+    selection: Selection,
+    retain: Option<usize>,
+) -> io::Result<(Vec<HistoryFileRecord>, usize)> {
+    let mut suffix = VecDeque::new();
+    let mut total = 0usize;
+    let mut commands = 0usize;
+    let mut current_timestamp = None;
     let marker = lines.marker;
     lines.scan(|line| match line {
         HistoryLine::Timestamp(timestamp) => {
-            flush_range_joined_block(
-                &cur_timestamp,
-                cur_skipped,
-                &mut cur_joined,
-                cur_started,
-                cur_in_range,
-                count,
-                retain,
-                &mut total,
-                &mut first_unmarked,
-                &mut suffix,
-                &mut unbounded,
-            );
-            cur_joined.clear();
-            cur_started = false;
-            cur_pending = 0;
-            cur_in_range = 0;
-            if stop_at_start && commands == from {
-                cur_timestamp = None;
-                cur_skipped = false;
-                return false;
-            }
-            cur_timestamp = Some(timestamp);
-            cur_skipped = false;
-            true
+            current_timestamp = Some(timestamp);
+            !(selection.stop_at_start && commands == selection.from)
         }
         HistoryLine::Command(line) => {
-            if commands < from {
-                if cur_timestamp.is_some() && !line.is_empty() {
-                    cur_skipped = true;
+            if !line.is_empty() {
+                // The first nonblank command consumes the stamp even before FROM.
+                let attached = current_timestamp.take();
+                if commands >= selection.from {
+                    total = total.saturating_add(1);
+                    retain_history_suffix(
+                        &mut suffix,
+                        line,
+                        attached,
+                        retain.unwrap_or(usize::MAX),
+                    );
                 }
-                commands = commands.saturating_add(1);
-                return true;
-            }
-            if range_end.is_some_and(|end| commands >= end) {
-                return false;
-            }
-            cur_in_range = cur_in_range.saturating_add(1);
-            if cur_timestamp.is_none() {
-                if retain == Some(0) {
-                    cur_started = true;
-                } else if !cur_started {
-                    cur_joined = std::mem::take(line);
-                    cur_started = true;
-                } else {
-                    cur_joined.push(b'\n');
-                    cur_joined.extend_from_slice(line);
-                }
-            } else if line.is_empty() {
-                if cur_started && retain != Some(0) {
-                    cur_pending = cur_pending.saturating_add(1);
-                }
-            } else if retain == Some(0) {
-                cur_started = true;
-            } else if !cur_started {
-                cur_joined = std::mem::take(line);
-                cur_started = true;
-            } else {
-                cur_joined.resize(cur_joined.len().saturating_add(cur_pending), b'\n');
-                cur_pending = 0;
-                cur_joined.push(b'\n');
-                cur_joined.extend_from_slice(line);
             }
             commands = commands.saturating_add(1);
-            !range_end.is_some_and(|end| commands >= end)
+            selection.includes_more(commands)
         }
     })?;
-    flush_range_joined_block(
-        &cur_timestamp,
-        cur_skipped,
-        &mut cur_joined,
-        cur_started,
-        cur_in_range,
-        count,
-        retain,
-        &mut total,
-        &mut first_unmarked,
-        &mut suffix,
-        &mut unbounded,
-    );
-    let mut records: Vec<HistoryFileRecord> = if retain.is_some() {
-        suffix.into_iter().collect()
-    } else {
-        unbounded
-    };
+    let mut records = Vec::from(suffix);
     fill_missing_timestamps(&mut records, marker);
-    Ok((records, total, first_unmarked))
+    Ok((records, total))
 }

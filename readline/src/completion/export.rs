@@ -43,7 +43,9 @@ where
             if response.candidates.len() <= 1 {
                 return (None, false);
             }
-            let raw = response_common_prefix_bytes(response).unwrap_or_default();
+            let raw = response_common_prefix_bytes(response)
+                .filter(|prefix| !prefix.is_empty())
+                .unwrap_or(&edit.word_bytes);
             let splits_scalar =
                 response.options.filenames && utf8_locale && split_scalar(raw).is_some();
             (

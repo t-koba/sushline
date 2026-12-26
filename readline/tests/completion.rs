@@ -6918,6 +6918,43 @@ fn export_completions_reports_utf8_byte_range_without_changing_accepted_line() {
 }
 
 #[test]
+fn export_completions_falls_back_to_typed_text_when_candidates_share_no_prefix() {
+    struct Hook;
+    impl Hooks for Hook {
+        fn complete(
+            &mut self,
+            _: CompletionRequest,
+            _: &mut HookEditor<'_>,
+        ) -> Option<CompletionResponse> {
+            Some(CompletionResponse {
+                candidates: [b"prezebra".as_slice(), b"prezoom", b"zap"]
+                    .into_iter()
+                    .map(|name| CompletionCandidate::plain(name.to_vec()))
+                    .collect(),
+                ..Default::default()
+            })
+        }
+    }
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"z".to_vec()),
+        TerminalEvent::Bytes(vec![0x0f]),
+        TerminalEvent::Bytes(b"\r".to_vec()),
+    ]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.load_inputrc_str("\"\\C-o\": export-completions")
+        .unwrap();
+    assert_eq!(
+        line.read_line(Prompt::new("> "), &mut Hook).unwrap(),
+        ReadlineResult::Line(b"z".to_vec())
+    );
+    assert!(
+        line.terminal()
+            .out
+            .contains("\r\n4\nz\n0:1\nz\nprezebra\nprezoom\nzap\n")
+    );
+}
+
+#[test]
 fn export_completions_sorts_before_deduplicating_replacements() {
     struct Hook;
     impl Hooks for Hook {

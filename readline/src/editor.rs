@@ -1294,16 +1294,9 @@ where
         let target = target.filter(|index| self.history.get(*index).is_some());
         if let Some(index) = state.history_entry_index {
             if Some(index) == target {
-                // Keep the live line, which may be newer than the stored one.
+                // No departure: the live line and its undo belong together.
+                // Writing just the undo would attach it to older stored bytes.
                 state.commit_pending_undo();
-                if self
-                    .history
-                    .get(index)
-                    .is_some_and(|entry| !state.undo_matches_history(&entry.undo_list))
-                {
-                    self.history
-                        .set_undo_list(index, state.undo_snapshot_lines());
-                }
                 return;
             }
             self.commit_history_edit(state, index);

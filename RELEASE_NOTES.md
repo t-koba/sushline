@@ -19,7 +19,8 @@
 - If the line buffer cannot reserve space for repeated text, the read
   returns `ReadlineError::Io` (`OutOfMemory`) instead of panicking.
 - Browsing unchanged history entries no longer writes them back or saves
-  extra copies for `revert-all-at-newline`.
+  extra copies for `revert-all-at-newline`. Fetching the displayed entry
+  again keeps its live undo history separate from the stored command.
 - Undo stops if a recalled history edit would remove bytes that no longer
   match, leaving the current command intact.
 - Accepting a line now returns the edit buffer directly, avoiding an extra

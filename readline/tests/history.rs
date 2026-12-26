@@ -141,6 +141,23 @@ impl HistoryBackend for CustomHistory {
     }
 }
 #[test]
+fn refetching_the_current_entry_keeps_undo_with_the_live_edit() {
+    let mut history = History::new();
+    history.push("abc");
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(
+        b"\x10\x05\x7f\x0f\r\x10\x1f\r".to_vec(),
+    )]);
+    let mut editor = Editor::new(Config::default(), terminal, history);
+    editor.load_inputrc_str(r#""\C-o": fetch-history"#).unwrap();
+    for expected in ["ab", "abc"] {
+        assert_eq!(
+            editor.read_line(Prompt::new("> "), &mut ()).unwrap(),
+            ReadlineResult::Line(expected.as_bytes().to_vec())
+        );
+    }
+}
+
+#[test]
 fn undo_stops_at_a_stale_history_edit() {
     let mut history = History::new();
     history.push("old");

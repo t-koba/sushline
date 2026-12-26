@@ -100,12 +100,27 @@ impl EditorState {
         self.undo = UndoState::default();
     }
 
-    /// First vi command entry discards undo but can reuse its last insertion
-    /// for dot. A deletion (empty insertion) differs from no edits this read.
+    /// First vi command entry discards undo but can reuse this read's
+    /// insertion for dot. The repeated text is the net typed result, not
+    /// GNU's last undo chunk: every live edit is folded in at its buffer
+    /// position, so mid-text corrections stay accurate. A deletion (empty
+    /// insertion) differs from no edits this read.
     pub(crate) fn take_initial_vi_insert(&mut self) -> Option<Vec<u8>> {
-        let last = self.pop_undo();
+        self.commit_pending_undo();
+        let start = self.undo.history_depth.min(self.undo.undo_stack.len());
+        let had_live_edits = self.undo.undo_stack.len() > start;
+        let mut change = crate::state::vi::ViChange::default();
+        for entry in &self.undo.undo_stack[start..] {
+            if entry.deleted.is_empty() {
+                change.insert_text(entry.start, &entry.inserted);
+            } else if entry.inserted.is_empty() {
+                change.remove_text(entry.start, entry.deleted.len());
+            } else {
+                change.replace_text(entry.start, entry.deleted.len(), &entry.inserted);
+            }
+        }
         self.clear_undo();
-        last.map(|entry| entry.inserted)
+        had_live_edits.then_some(change.text)
     }
 
     pub(crate) fn record_undo(&mut self) {
@@ -214,17 +229,22 @@ impl EditorState {
 
     pub(crate) fn record_insertion(&mut self, start: usize) {
         let inserted = self.buffer.range_bytes(start, self.buffer.point());
+        if let Some(change) = &mut self.vi.vi_insert_change {
+            change.insert_text(start, &inserted);
+        }
         self.record_change(start, Vec::new(), inserted, None);
     }
 
     pub(super) fn record_deletion(&mut self, deleted: Vec<u8>) {
-        // A standalone deletion ends the insertion run repeated by vi dot.
-        // Replace-mode backspace instead restores its recorded overwrite step.
+        // A standalone deletion corrects the insertion repeated by vi dot:
+        // remove the deleted span from the repeated text where it falls.
+        // Point sits at the span start, as `record_change` assumes below.
+        // Replace-mode backspace instead restores its recorded step.
         if !deleted.is_empty()
             && !self.overwrite_tracking
             && let Some(change) = &mut self.vi.vi_insert_change
         {
-            change.text.clear();
+            change.remove_text(self.buffer.point(), deleted.len());
         }
         self.record_change(self.buffer.point(), deleted, Vec::new(), None);
     }

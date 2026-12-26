@@ -29,6 +29,34 @@ pub(super) fn assert_bash_sushline_line(desc: &str, expected: &str, bash: &str, 
     );
 }
 
+/// Assert pinned accepted lines that deliberately differ: Bash keeps the
+/// GNU result and Sushline keeps its documented robust result.
+pub(super) fn assert_bash_sushline_divergent_line_and_bells(
+    desc: &str,
+    bash_expected: &str,
+    sushline_expected: &str,
+    bells: usize,
+    bash: &str,
+    sushline: &str,
+) {
+    assert_eq!(
+        pty::accepted_line(bash),
+        Some(bash_expected.to_owned()),
+        "{desc}: {bash}"
+    );
+    assert_eq!(
+        pty::accepted_line(sushline),
+        Some(sushline_expected.to_owned()),
+        "{desc}: bash={bash}\nsushline={sushline}"
+    );
+    assert_eq!(pty::bell_count(bash), bells, "{desc}: {bash}");
+    assert_eq!(
+        pty::bell_count(sushline),
+        bells,
+        "{desc}: bash={bash}\nsushline={sushline}"
+    );
+}
+
 /// Assert the pinned Bash and Sushline accepted lines and bell counts.
 pub(super) fn assert_bash_sushline_line_and_bells(
     desc: &str,

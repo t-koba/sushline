@@ -2280,9 +2280,29 @@ fn bash_and_sushline_vi_redo_initial_insert() {
         ("backspace_breaks_initial", "abcd\x08\x1b.\r", "abc", 0),
         ("word_kill_breaks_initial", "abc def\x17\x1b.\r", "abc ", 0),
     ] {
+        // GNU repeats only the last undo chunk (or nothing after a
+        // correction); sushline repeats the complete net insertion.
+        let sushline_expected = match desc {
+            "last_multibyte" => "aa\u{e9}\u{e9}",
+            "two_multibyte" => "\u{65e5}\u{65e5}\u{672c}\u{672c}",
+            "mixed_width" => "h\u{e9}llh\u{e9}lloo",
+            "mixed_width_tail" => "ab\u{e9}cab\u{e9}cdd",
+            "corrected_initial" => "XXZZ",
+            "last_insert_group" => "12345678901234567890ABC12345678901234567890ABC",
+            "backspace_breaks_initial" => "ababcc",
+            "word_kill_breaks_initial" => "abcabc  ",
+            _ => expected,
+        };
         let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
         let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
-        assert_bash_sushline_line_and_bells(desc, expected, bells, &bash, &sushline);
+        assert_bash_sushline_divergent_line_and_bells(
+            desc,
+            expected,
+            sushline_expected,
+            bells,
+            &bash,
+            &sushline,
+        );
     }
 }
 
@@ -2387,9 +2407,15 @@ fn bash_and_sushline_vi_redo_initial_insert_per_read() {
             accepted_numbered_line(&bash, 1),
             "{desc}: bash={bash}\nsushline={sushline}"
         );
+        // Sushline repeats the complete corrected insertion where GNU
+        // repeats only its last undo chunk.
+        let sushline_second = match desc {
+            "prior_insert_backspace" | "synthesized_insert_backspace" => Some("ddee"),
+            _ => None,
+        };
         assert_eq!(
             accepted_numbered_line(&sushline, 2),
-            accepted_numbered_line(&bash, 2),
+            Some(sushline_second.unwrap_or(second).to_string()),
             "{desc}: bash={bash}\nsushline={sushline}"
         );
         assert_eq!(bell_count(&sushline), bells, "{desc}: {sushline}");
@@ -3940,18 +3966,6 @@ fn bash_and_sushline_vi_insert_redo_chains_and_counts() {
             0,
         ),
         ("append_then_append_dot_undo", "a1\x1ba2\x1b.u\r", "a12", 0),
-        (
-            "append_after_rubout",
-            "abc\x1bAXY\x7fZ\x1b0.\r",
-            "abcXZZ",
-            0,
-        ),
-        (
-            "append_after_word_kill",
-            "abc def\x1bAX Y\x17Z\x1b0.\r",
-            "abc defX ZZ",
-            0,
-        ),
         ("append_then_two_dots", "a1\x1ba2\x1b..\r", "a1222", 0),
     ];
     let batched = cases
@@ -3964,6 +3978,33 @@ fn bash_and_sushline_vi_insert_redo_chains_and_counts() {
         })
         .collect::<Vec<_>>();
     assert_batched_editing_cases(std::path::Path::new("/"), inputrc, &[], &batched);
+    // GNU drops the pre-correction text from the repeated insertion;
+    // sushline repeats the complete corrected insertion.
+    for (desc, keys, bash_expected, sushline_expected) in [
+        (
+            "append_after_rubout",
+            "abc\x1bAXY\x7fZ\x1b0.\r",
+            "abcXZZ",
+            "abcXZXZ",
+        ),
+        (
+            "append_after_word_kill",
+            "abc def\x1bAX Y\x17Z\x1b0.\r",
+            "abc defX ZZ",
+            "abc defX ZX Z",
+        ),
+    ] {
+        let bash = run_bash_readline_with_bindings(keys.as_bytes(), inputrc);
+        let sushline = run_sushline_harness_with_inputrc(keys.as_bytes(), inputrc);
+        assert_bash_sushline_divergent_line_and_bells(
+            desc,
+            bash_expected,
+            sushline_expected,
+            0,
+            &bash,
+            &sushline,
+        );
+    }
 }
 
 #[test]

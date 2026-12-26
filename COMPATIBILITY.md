@@ -729,7 +729,9 @@ In UTF-8 character mode, character steps, deletion, replacement, and inclusive v
 extended grapheme boundaries on each valid non-control UTF-8 run; each control scalar (even CR and LF in a
 pair) and malformed byte is separate. A leading combining mark forms a separate cluster from the following
 base, unlike GNU vi `x` and `r`; vi word classification stays separate. Explicit byte commands are bytewise.
-Vi `.` repeats `R` by replacement units, keeping multibyte text intact. Bracketed paste inserts
+Vi `.` repeats `R` by replacement units, keeping multibyte text intact. It also repeats the
+complete final insertion rather than GNU's last undo chunk, which loses text split across undo
+chunks or corrected with rubout. Bracketed paste inserts
 even during `R`; its bytes never become commands or consume replacement units on replay.
 Character motion is bytewise when `byte-oriented` is set or the locale is not UTF-8; GNU is bytewise only for
 single-byte locales or `byte-oriented`, so in multibyte non-UTF-8 locales (EUC-JP, Shift_JIS, GB18030, Big5,

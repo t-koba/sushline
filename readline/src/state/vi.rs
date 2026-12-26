@@ -8,9 +8,82 @@ use super::EditorState;
 pub(crate) struct ViChange {
     pub(crate) keys: Vec<u8>,
     pub(crate) text: Vec<u8>,
+    /// Buffer offset of `text[0]` while session edits stay within or next
+    /// to the inserted range; `None` falls back to typing-order updates.
+    pub(crate) text_start: Option<usize>,
     pub(crate) exit: Vec<u8>,
     /// Printable replace steps, excluding quoted insertions and paste.
     pub(crate) overwrite_units: usize,
+}
+
+impl ViChange {
+    /// Splice `bytes` inserted at buffer offset `start` into the repeated
+    /// text at the matching place, so corrections inside the insertion
+    /// (moving left and deleting mid-text, for example) stay accurate.
+    /// An insertion disjoint from the tracked range drops positioning;
+    /// later updates then keep typing order instead.
+    pub(crate) fn insert_text(&mut self, start: usize, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        match self.text_start {
+            None => {
+                if self.text.is_empty() {
+                    self.text_start = Some(start);
+                }
+                self.text.extend_from_slice(bytes);
+            }
+            Some(base) => {
+                let end = base + self.text.len();
+                if (base..=end).contains(&start) {
+                    let at = start - base;
+                    self.text.splice(at..at, bytes.iter().copied());
+                } else if start + bytes.len() == base {
+                    self.text.splice(0..0, bytes.iter().copied());
+                    self.text_start = Some(start);
+                } else if start + bytes.len() < base {
+                    self.text.splice(0..0, bytes.iter().copied());
+                    self.text_start = None;
+                } else {
+                    self.text.extend_from_slice(bytes);
+                    self.text_start = None;
+                }
+            }
+        }
+    }
+
+    /// Remove the buffer span `[start, start + len)` from the repeated
+    /// text, shifting the tracked range when the span precedes it.
+    pub(crate) fn remove_text(&mut self, start: usize, len: usize) {
+        if len == 0 {
+            return;
+        }
+        match self.text_start {
+            None => {
+                let keep = self.text.len().saturating_sub(len);
+                self.text.truncate(keep);
+            }
+            Some(base) => {
+                let end = base + self.text.len();
+                let deleted_end = start + len;
+                if deleted_end <= base {
+                    self.text_start = Some(base - len);
+                } else if start < end {
+                    let from = start.max(base);
+                    let to = deleted_end.min(end);
+                    self.text.drain(from - base..to - base);
+                    if start < base {
+                        self.text_start = Some(start);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn replace_text(&mut self, start: usize, deleted_len: usize, bytes: &[u8]) {
+        self.remove_text(start, deleted_len);
+        self.insert_text(start, bytes);
+    }
 }
 
 impl From<Vec<u8>> for ViChange {
@@ -126,9 +199,9 @@ impl EditorState {
         self.vi.vi_insert_change = Some(change.into());
     }
 
-    pub(crate) fn record_vi_insert_bytes(&mut self, key: &[u8]) {
+    pub(crate) fn record_vi_insert_bytes(&mut self, start: usize, key: &[u8]) {
         if let Some(change) = self.vi.vi_insert_change.as_mut() {
-            change.text.extend_from_slice(key);
+            change.insert_text(start, key);
         }
     }
 

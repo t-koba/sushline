@@ -4,11 +4,11 @@
 //! limits. Named shell-word movement, kill, and transpose cases live in
 //! `completion.rs`.
 
-use super::assert_bash_sushline_line_and_bells;
 use super::host::require_oracle_host;
 use super::host_readline;
 use super::pty::*;
 use super::screen::Screen;
+use super::{assert_bash_sushline_divergent_line_and_bells, assert_bash_sushline_line_and_bells};
 use std::fs;
 use std::time::Duration;
 

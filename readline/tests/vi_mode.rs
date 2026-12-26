@@ -499,3 +499,41 @@ fn vi_multibyte_character_search_takes_the_whole_character() {
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
     assert_eq!(result, ReadlineResult::Line("aXéb".as_bytes().to_vec()));
 }
+
+#[test]
+fn vi_dot_repeats_the_complete_corrected_insertion() {
+    // GNU repeats only the last undo chunk here; sushline deliberately
+    // repeats the net insertion, including corrections.
+    for (keys, expected) in [
+        ("a\u{e9}\x1b.\r", "aa\u{e9}\u{e9}"),
+        ("XY\x7fZ\x1b.\r", "XXZZ"),
+        (
+            "12345678901234567890ABC\x1b0.\r",
+            "12345678901234567890ABC12345678901234567890ABC",
+        ),
+        ("abc\x1bAXY\x7fZ\x1b0.\r", "abcXZXZ"),
+        ("abc def\x1bAX Y\x17Z\x1b0.\r", "abc defX ZX Z"),
+        (
+            "foo bar\x1b0cwna\u{ef}vet\u{e9}\x1bw.\r",
+            "na\u{ef}vet\u{e9} na\u{ef}vet\u{e9}",
+        ),
+        // Corrections away from the insertion end remove and splice at
+        // their buffer position, not at the tail of the repeated text.
+        ("abc\x1b[D\x7f\x1b0.\r", "acac"),
+        ("z\x1b0iabc\x1b[D\x7f\x1b0.\r", "acacz"),
+        ("abc\x1b[D\x1b[D\x1b[3~\x1b0.\r", "acac"),
+        ("z\x1b0iabc\x1b[D\x1b[DZ\x1b0.\r", "aZbcaZbcz"),
+    ] {
+        let terminal = MemoryTerminal::with_events(vec![
+            TerminalEvent::Bytes(keys.as_bytes().to_vec()),
+            TerminalEvent::Bytes(b"\r".to_vec()),
+        ]);
+        let mut line = Editor::new(Config::default(), terminal, History::new());
+        line.load_inputrc_str("set editing-mode vi").unwrap();
+        assert_eq!(
+            line.read_line(Prompt::new("> "), &mut ()).unwrap(),
+            ReadlineResult::Line(expected.as_bytes().to_vec()),
+            "{keys:?}"
+        );
+    }
+}

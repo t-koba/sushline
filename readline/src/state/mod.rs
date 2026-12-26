@@ -384,9 +384,7 @@ impl EditorState {
             return false;
         };
         if let Some(change) = &mut self.vi.vi_insert_change {
-            change
-                .text
-                .truncate(change.text.len().saturating_sub(step.inserted_len));
+            change.remove_text(step.start, step.inserted_len);
         }
         self.buffer
             .replace_range_bytes(step.start, step.start + step.inserted_len, &step.replaced);

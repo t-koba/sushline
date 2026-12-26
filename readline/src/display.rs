@@ -1141,17 +1141,15 @@ where
     pub(crate) fn blink_matching_paren(
         &mut self,
         state: &mut EditorState,
-        inserted: &str,
     ) -> Result<(), ReadlineError> {
         // Built-in blink geometry assumes built-in rendering; a replacement
         // owns cursor placement, so there is nothing to blink against.
         if self.has_redisplay_callback() {
             return Ok(());
         }
-        if !inserted.ends_with(')') {
-            return Ok(());
-        }
-        let Some(match_pos) = state.buffer.matching_open_paren_before_point() else {
+        // Called only after inserting one ASCII closing delimiter.
+        let point = state.buffer.byte_point();
+        let Some(match_pos) = state.buffer.matching_bracket(point - 1) else {
             return Ok(());
         };
         let (prompt, prompt_width, geometry) = self.effective_prompt_with_geometry(state);
@@ -1164,26 +1162,22 @@ where
             // update the horizontal viewport so the mapping and the screen
             // describe the same prompt, buffer, and scroll margin.
             self.render(state)?;
-            let highlights = self.line_highlights(state);
-            let mut buffer = state.buffer.clone();
-            buffer.set_point(match_pos);
-            let line = buffer.display_buffer(&[]).horizontal_line(
-                None,
-                self.render_options(),
-                base,
-                &highlights,
-            );
             // Viewport positions are relative to the edit-line origin; add
             // that origin only when moving the physical terminal cursor.
-            let position = prompt_width + line.point;
+            let position = prompt_width
+                + state.buffer.display_buffer(&[]).horizontal_position(
+                    match_pos,
+                    base,
+                    self.render_options(),
+                );
             let Some(column) = state.display.horizontal.visible_column(position) else {
                 // GNU temporarily scrolls an offscreen opener into view to
                 // blink it, then restores the cursor's original viewport.
-                let point = state.buffer.byte_point();
                 state.buffer.set_point(match_pos);
-                self.render(state)?;
-                std::thread::sleep(std::time::Duration::from_millis(500));
+                let preview = self.render(state);
                 state.buffer.set_point(point);
+                preview?;
+                std::thread::sleep(std::time::Duration::from_millis(500));
                 self.render(state)?;
                 return Ok(());
             };

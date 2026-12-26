@@ -454,13 +454,6 @@ impl LineBuffer {
         })
     }
 
-    pub(crate) fn matching_open_paren_before_point(&self) -> Option<usize> {
-        let (idx, ')') = self.prev_char(self.point)? else {
-            return None;
-        };
-        self.matching_bracket(idx)
-    }
-
     // ASCII brackets cannot occur inside a multibyte scalar.
     pub(crate) fn matching_bracket(&self, pos: usize) -> Option<usize> {
         fn scan(

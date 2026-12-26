@@ -321,8 +321,10 @@ impl LineBuffer {
         options: RenderOptions<'_>,
         base_col: usize,
     ) -> crate::display::horizontal::DisplayLine {
+        let mut line = crate::display::horizontal::DisplayLine::default();
         self.display_buffer(&[])
-            .horizontal_line(mark, options, base_col, &[])
+            .append_horizontal(&mut line, mark, options, base_col, &[]);
+        line
     }
 
     /// Render text.
@@ -432,6 +434,21 @@ fn push_decoded(out: &mut String, decoded: DecodedUnit, options: &RenderOptions<
 }
 
 impl RenderUnit<'_> {
+    fn render_horizontal(
+        &self,
+        out: &mut String,
+        options: &RenderOptions<'_>,
+        col: usize,
+    ) -> usize {
+        // Keep horizontal mode on one row even for quoted newlines.
+        if matches!(self.kind, RenderUnitKind::Decoded(DecodedUnit::Char('\n'))) {
+            out.push_str("^J");
+            2
+        } else {
+            self.render(out, options, col)
+        }
+    }
+
     fn render(&self, out: &mut String, options: &RenderOptions<'_>, col: usize) -> usize {
         match &self.kind {
             RenderUnitKind::Cluster { text, width, .. } => {
@@ -681,16 +698,27 @@ impl DisplayBuffer<'_> {
         (row, point_row, point_col)
     }
 
-    pub(crate) fn horizontal_line(
+    /// Measure only the part preceding the blink target. Hidden styling
+    /// does not occupy columns or require another highlight callback.
+    pub(crate) fn horizontal_position(
         &self,
-        mark: Option<usize>,
+        point: usize,
+        base: usize,
         options: RenderOptions<'_>,
-        base_col: usize,
-        highlights: &[HighlightSpan],
-    ) -> crate::display::horizontal::DisplayLine {
-        let mut line = crate::display::horizontal::DisplayLine::default();
-        self.append_horizontal(&mut line, mark, options, base_col, highlights);
-        line
+    ) -> usize {
+        let mut scratch = String::new();
+        let mut width = 0;
+        for unit in self.render_units(&options) {
+            if point <= unit.start {
+                break;
+            }
+            if point < unit.end {
+                return width + unit.point_offset(point, &options);
+            }
+            scratch.clear();
+            width += unit.render_horizontal(&mut scratch, &options, base + width);
+        }
+        width
     }
 
     pub(crate) fn append_horizontal(
@@ -722,15 +750,7 @@ impl DisplayBuffer<'_> {
                 line.point = line.width + unit.point_offset(self.point, &options);
             }
             let col = base_col + (line.width - prompt_width);
-            line.push_buffer_cell(next - idx, |out| {
-                // Keep horizontal mode on one row even for quoted newlines.
-                if matches!(unit.kind, RenderUnitKind::Decoded(DecodedUnit::Char('\n'))) {
-                    out.push_str("^J");
-                    2
-                } else {
-                    unit.render(out, &options, col)
-                }
-            });
+            line.push_buffer_cell(next - idx, |out| unit.render_horizontal(out, &options, col));
         });
         if self.point == self.len() {
             line.point = line.width;

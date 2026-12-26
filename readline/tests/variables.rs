@@ -208,15 +208,16 @@ fn less_common_variables_have_observable_side_effects() {
     assert_eq!(result, ReadlineResult::Line("a".as_bytes().to_vec()));
 
     let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"(a)".to_vec()),
+        TerminalEvent::Bytes(b"[a]{\x1b1}".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);
     let mut line = Editor::new(Config::default(), terminal, History::new());
     line.load_inputrc_str("set blink-matching-paren on")
         .unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-    assert_eq!(result, ReadlineResult::Line("(a)".as_bytes().to_vec()));
-    assert!(line.terminal().out.contains("\x1b[s"));
+    assert_eq!(result, ReadlineResult::Line(b"[a]{}".to_vec()));
+    // The square bracket blinks, but an explicit argument suppresses the brace blink.
+    assert_eq!(line.terminal().out.matches("\x1b[s").count(), 1);
     assert!(line.terminal().out.contains("\x1b[u"));
 
     let terminal = MemoryTerminal::with_events(vec![
@@ -288,20 +289,19 @@ fn blink_matching_paren_uses_rendered_control_char_width() {
 
 #[test]
 fn blink_matching_paren_moves_up_on_wrapped_lines() {
-    let mut events = vec![TerminalEvent::Bytes(b"(".to_vec())];
-    for _ in 0..8 {
-        events.push(TerminalEvent::Bytes(b"a".to_vec()));
-    }
-    events.push(TerminalEvent::Bytes(b")".to_vec()));
-    events.push(TerminalEvent::Bytes(b"\r".to_vec()));
-    let mut terminal = MemoryTerminal::with_events(events);
+    let mut terminal = MemoryTerminal::with_events(
+        b"{aaaaaaaa}\r"
+            .iter()
+            .map(|&byte| TerminalEvent::Bytes(vec![byte]))
+            .collect(),
+    );
     terminal.columns = 10;
     let mut line = Editor::new(Config::default(), terminal, History::new());
     line.load_inputrc_str("set blink-matching-paren on")
         .unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-    assert_eq!(result, ReadlineResult::Line(b"(aaaaaaaa)".to_vec()));
-    // Prompt `> ` is 2 cells; `(` sits at (row 0, col 2) while point after `)`
+    assert_eq!(result, ReadlineResult::Line(b"{aaaaaaaa}".to_vec()));
+    // Prompt `> ` is 2 cells; `{` sits at (row 0, col 2) while point after `}`
     // is on row 1, so blink must move up one row before moving to column 2.
     assert_eq!(line.terminal().moved_up.last(), Some(&1));
     let moved = &line.terminal().moved_columns;

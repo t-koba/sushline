@@ -18,6 +18,8 @@
   as it renders them. Horizontal scrolling stores the line in one text
   buffer, including byte-oriented and octal output. Ordinary
   UTF-8 output goes directly to the terminal without a second copy.
+- `blink-matching-paren` also matches square brackets and braces, and skips
+  blinking when you supply a numeric argument.
 - `forward-byte` and `backward-byte` reverse direction for negative counts
   and ring once if the requested movement goes past either end.
   `next-screen-line` and `previous-screen-line` move by one terminal width

@@ -158,7 +158,8 @@ where
             }
             EditCommand::SelfInsert => {
                 state.display.pending_text = true;
-                let raw = state.take_numeric_arg().unwrap_or(1);
+                let argument = state.take_numeric_arg();
+                let raw = argument.unwrap_or(1);
                 // Sushline treats a negative repeat count as zero inserts;
                 // the pinned negative self-insert fixture accepts the empty
                 // line. Only sign-only and zero-then-negative quoted-insert
@@ -262,11 +263,11 @@ where
                     }
                 }
                 state.record_vi_insert_bytes(key);
-                if !control
-                    && let Some(text) = text
+                if argument.is_none()
+                    && matches!(key, b")" | b"]" | b"}")
                     && self.variable_is_on("blink-matching-paren")
                 {
-                    self.blink_matching_paren(state, text)?;
+                    self.blink_matching_paren(state)?;
                 }
                 state.after_self_insert();
                 Ok(EditorOutcome::Continue)

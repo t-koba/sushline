@@ -17,7 +17,7 @@ pub(super) enum PendingInsert {
 /// Only one-byte vi puts can merge with the next put or dot replay.
 #[derive(Debug, Clone)]
 struct ViPutUndo {
-    before: LineBuffer,
+    depth: usize,
     point: usize,
 }
 
@@ -239,68 +239,55 @@ impl EditorState {
         });
     }
 
-    pub(crate) fn clear_vi_put_undo(&mut self) {
-        self.undo.vi_put_undo = None;
-    }
-
-    /// Lowercase puts and dot replays can extend the preceding one-byte
-    /// group if neither the cursor nor the undo history has diverged.
-    pub(super) fn finish_vi_put_undo(
+    /// Record the actual insertion rather than diffing the line: equal
+    /// trailing bytes would move the undo cursor beyond the put.
+    pub(super) fn record_vi_put(
         &mut self,
+        mut start: usize,
+        end: usize,
         yank_len: usize,
-        mut before: Option<LineBuffer>,
-        append: bool,
+        append_from: Option<usize>,
     ) {
-        let stack = &mut self.undo.undo_stack;
         let prior = self.undo.vi_put_undo.take();
-        if append
-            && let (Some(group), Some(line)) = (prior, before.as_ref())
-            && group.point == line.point()
-            && let [.., previous, latest] = stack.as_mut_slice()
-            && previous.deleted.is_empty()
-            && latest.deleted.is_empty()
-            && UndoRecord::from_buffers(&group.before, line).as_ref() == Some(previous)
-            && UndoRecord::from_buffers(line, &self.buffer).as_ref() == Some(latest)
-        {
-            previous.inserted.append(&mut latest.inserted);
-            stack.pop();
-            before = Some(group.before);
+        if start == end {
+            return;
         }
-
+        let stack = &mut self.undo.undo_stack;
+        let line = self.buffer.as_bytes();
+        // Only an adjacent lowercase put can extend the top one-byte
+        // group. A push changes depth; undo and reload clear the group.
+        if yank_len == 1
+            && let Some(group) = prior
+            && append_from == Some(group.point)
+            && group.depth == stack.len()
+            && let Some(entry) = stack
+                .pop_if(|entry| line.get(entry.start..start) == Some(entry.inserted.as_slice()))
+        {
+            start = entry.start;
+        }
         // GNU caps one-byte runs but gives each wider yank its own undo.
         let size = if yank_len == 1 {
             MAX_INSERT_UNDO_BYTES
         } else {
             yank_len
         };
-        if size != 0
-            && let Some(entry) =
-                stack.pop_if(|entry| entry.deleted.is_empty() && entry.inserted.len() > size)
-        {
-            // Build the anchor immediately before the final chunk in one
-            // insertion, rather than shifting the suffix for every chunk.
-            if let Some(line) = &mut before {
-                let prefix = (entry.inserted.len() - 1) / size * size;
-                line.set_point(entry.start);
-                line.insert_bytes(&entry.inserted[..prefix]);
-            }
-            stack.extend(
-                entry
-                    .inserted
-                    .chunks(size)
-                    .enumerate()
-                    .map(|(i, chunk)| UndoRecord {
-                        start: entry.start + i * size,
-                        deleted: Vec::new(),
-                        inserted: chunk.to_vec(),
-                        undo_point: None,
-                    }),
-            );
+        stack.extend(
+            line[start..end]
+                .chunks(size)
+                .enumerate()
+                .map(|(i, chunk)| UndoRecord {
+                    start: start + i * size,
+                    deleted: Vec::new(),
+                    inserted: chunk.to_vec(),
+                    undo_point: None,
+                }),
+        );
+        if yank_len == 1 {
+            self.undo.vi_put_undo = Some(ViPutUndo {
+                depth: stack.len(),
+                point: self.buffer.point(),
+            });
         }
-        self.undo.vi_put_undo = before.map(|before| ViPutUndo {
-            before,
-            point: self.buffer.point(),
-        });
     }
 
     pub(crate) fn undo(&mut self, vi_active: bool, bytewise: bool) -> bool {
@@ -308,7 +295,7 @@ impl EditorState {
         let Some(entry) = self.undo.undo_stack.pop() else {
             return false;
         };
-        self.clear_vi_put_undo();
+        self.undo.vi_put_undo = None;
         entry.undo(&mut self.buffer);
         // GNU leaves vi point on the last character when an undo restores
         // text at the end of the line; the raw buffer edit lands just
@@ -342,7 +329,7 @@ impl EditorState {
     }
 
     pub(crate) fn restore_undo_snapshot_lines(&mut self, lines: &[HistoryUndoEntry]) {
-        self.clear_vi_put_undo();
+        self.undo.vi_put_undo = None;
         self.undo.undo_stack = lines
             .iter()
             .map(|entry| UndoRecord {
@@ -435,8 +422,6 @@ impl EditorState {
             inserted: removed.to_vec(),
             undo_point: None,
         });
-        // A later vi put must not coalesce across this boundary.
-        self.clear_vi_put_undo();
         true
     }
 }

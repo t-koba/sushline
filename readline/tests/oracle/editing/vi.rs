@@ -3470,6 +3470,7 @@ fn bash_and_sushline_vi_put_dot_undo_group() {
         ("two_puts_undo", "abc\x1b0xppu\r", "bc"),
         ("put_dot_put_undo", "abc\x1b0xp.pu\r", "bc"),
         ("put_dot_upper_put_undo", "abc\x1b0xp.Pu\r", "baac"),
+        ("put_before_equal_text", "aaaaZ\x1b0xPuiX\r", "XaaaZ"),
         ("upper_put_dot_undo", "abc\x1b0xP.u\r", "abc"),
         ("put_dot_delete_undo", "abc\x1b0xp.xu\r", "baac"),
         ("put_then_insert_undo", "abc\x1b0xpiX\x1bu\r", "bac"),

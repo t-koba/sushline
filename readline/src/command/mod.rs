@@ -45,12 +45,7 @@ pub(crate) struct CommandKeyRequest {
 // Both callers skip empty groups before applying them.
 pub(crate) fn apply_edit_group(state: &mut EditorState, edits: impl IntoIterator<Item = Edit>) {
     apply_edits(state, edits);
-    let previous_len = state.undo.undo_stack.len();
     state.commit_pending_undo();
-    if state.undo.undo_stack.len() != previous_len {
-        // A later vi put must not coalesce with this explicit undo boundary.
-        state.clear_vi_put_undo();
-    }
 }
 
 fn apply_edits(state: &mut EditorState, edits: impl IntoIterator<Item = Edit>) {

@@ -9,6 +9,8 @@
 
 ## Editing and replay
 
+- Character-limited reads no longer recount the entire line after every
+  character typed at the end.
 - Bracketed paste inserts once, even with a numeric prefix or in overwrite
   mode. Large pastes bypass per-key dispatch, and the next typed character
   still overwrites as usual.

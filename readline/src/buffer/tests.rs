@@ -522,11 +522,16 @@ fn len_chars_cache_tracks_content_mutations() {
     marked.toggle_case_at_point(false);
     assert_eq!(marked.len_chars(), 2);
 
-    // Completing an incomplete trailing sequence keeps one character.
-    let mut partial = LineBuffer::from_bytes(vec![0xe3, 0x81]);
+    // Bytewise input can either complete or invalidate a pending scalar.
+    let mut partial = LineBuffer::from("🌊");
     assert_eq!(partial.len_chars(), 1);
-    partial.insert_bytes(&[0x82]);
-    assert_eq!(partial.len_chars(), 1);
+    for (&byte, count) in b"\xf0\x9f\x8c\x8a\xe3\x81!"
+        .iter()
+        .zip([2, 2, 2, 2, 3, 3, 5])
+    {
+        partial.insert_bytes(&[byte]);
+        assert_eq!(partial.len_chars(), count);
+    }
 }
 
 #[test]

@@ -21,32 +21,22 @@ fn transpose_forward_counts(ch: char) -> bool {
 /// Count line-buffer characters: each valid UTF-8 scalar counts as one, each
 /// invalid byte counts as one, and an incomplete trailing UTF-8 sequence
 /// counts as one character total.
-pub(crate) fn buffer_char_count(bytes: &[u8]) -> usize {
+fn buffer_char_count(mut bytes: &[u8]) -> usize {
     let mut count = 0;
-    let mut index = 0;
-    while index < bytes.len() {
-        match std::str::from_utf8(&bytes[index..]) {
-            Ok(text) => {
-                count += text.chars().count();
-                break;
-            }
+    while !bytes.is_empty() {
+        match std::str::from_utf8(bytes) {
+            Ok(text) => return count + text.chars().count(),
             Err(error) => {
-                let valid = error.valid_up_to();
-                if valid > 0 {
-                    let text = std::str::from_utf8(&bytes[index..index + valid])
-                        .expect("valid UTF-8 prefix");
-                    count += text.chars().count();
-                    index += valid;
-                    continue;
-                }
-                if error.error_len().is_some() {
-                    count += 1;
-                    index += 1;
-                } else {
-                    // Incomplete trailing sequence counts as one character.
-                    count += 1;
-                    break;
-                }
+                let (valid, rest) = bytes.split_at(error.valid_up_to());
+                count += std::str::from_utf8(valid)
+                    .expect("valid UTF-8 prefix")
+                    .chars()
+                    .count();
+                let Some(invalid) = error.error_len() else {
+                    return count + 1;
+                };
+                count += invalid;
+                bytes = &rest[invalid..];
             }
         }
     }
@@ -300,8 +290,21 @@ impl LineBuffer {
     /// Insert bytes.
     pub fn insert_bytes(&mut self, bytes: &[u8]) {
         let point = self.point.min(self.bytes.len());
-        self.invalidate_len_chars();
-        self.bytes.splice(point..point, bytes.iter().copied());
+        if point == self.bytes.len() {
+            self.bytes.extend_from_slice(bytes);
+            let cached = self.len_chars_cache.get_mut();
+            if *cached != usize::MAX {
+                // Only an incomplete UTF-8 suffix (at most three bytes) can
+                // change on append. If the window splits an earlier scalar,
+                // its continuation bytes contribute equally to both counts.
+                let start = point.saturating_sub(3);
+                *cached += buffer_char_count(&self.bytes[start..])
+                    - buffer_char_count(&self.bytes[start..point]);
+            }
+        } else {
+            self.invalidate_len_chars();
+            self.bytes.splice(point..point, bytes.iter().copied());
+        }
         self.point = point + bytes.len();
     }
 

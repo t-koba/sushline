@@ -1092,9 +1092,9 @@ where
             // incremental search stays quiet.
             &[0x07] | &[0x1b] => {
                 state.search.quoted_pending = false;
-                state.buffer = LineBuffer::from_bytes(search.original_line.clone());
+                state.buffer = LineBuffer::from_bytes(search.original_line);
                 state.history_entry_index = search.original_history_entry_index;
-                state.undo = search.original_undo.clone();
+                state.undo = search.original_undo;
                 self.history.set_pos(search.original_history_pos);
                 self.ding()?;
                 state.after_non_kill_command();

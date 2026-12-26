@@ -199,6 +199,7 @@ where
 
     /// Find a safe position for the optional right prompt. It is deliberately
     /// omitted for overlays, multiline text, wrapping, and horizontal scrolling.
+    #[allow(clippy::too_many_arguments)]
     fn right_prompt_for_frame(
         &self,
         state: &EditorState,

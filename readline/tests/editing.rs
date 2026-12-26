@@ -1835,6 +1835,32 @@ fn operate_and_get_next_prefills_next_readline() {
 }
 
 #[test]
+fn keyboard_macros_replay_history_queries_and_their_exit_keys_once() {
+    for (search, expected) in [
+        (b"\x12needle\n".as_slice(), "find !needle"),
+        (b"\x12needle\x06", "find n!eedle"),
+        (b"\x1bpneedle\r", "find needle!"),
+    ] {
+        let keys = [b"\x18(".as_slice(), search, b"!\x18)\r\x18e\r"].concat();
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys)]);
+        let mut history = History::new();
+        history.push("find needle");
+        history.push("other");
+        let mut editor = Editor::new(isolated_config(), terminal, history);
+        editor
+            .load_inputrc_str("\"\\ep\": non-incremental-reverse-search-history")
+            .unwrap();
+        for phase in ["record", "replay"] {
+            assert_eq!(
+                editor.read_line(Prompt::new("> "), &mut ()).unwrap(),
+                ReadlineResult::Line(expected.as_bytes().to_vec()),
+                "{phase} {search:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn last_keyboard_macro_persists_across_reads_for_replay() {
     // GNU retains the last recorded macro across prompts: recording `ab`
     // (which stores `a` due to consecutive self-insert grouping) then

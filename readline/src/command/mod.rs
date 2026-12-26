@@ -307,7 +307,7 @@ where
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
         if let Some(byte) = byte {
-            state.record_macro_raw_key(byte);
+            state.record_macro_raw_keys(&[byte]);
         }
         let CommandKeyRequest {
             command,

@@ -458,6 +458,7 @@ where
         byte: u8,
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
+        state.record_macro_raw_keys(pending);
         if matches!(byte, 0x07 | 0x03) {
             return self.handle_reverse_search_single(state, KeyBytes::new(&[byte]), hooks);
         }
@@ -466,6 +467,7 @@ where
             // Appending it would poison a matched query and lose the match.
             return self.handle_reverse_search_single(state, KeyBytes::new(&[byte]), hooks);
         }
+        state.record_macro_raw_keys(&[byte]);
         // NUL is ignored and Ctrl-A keeps the stale bytes query-local:
         // neither joins the query, but the buffered prefix does.
         if matches!(byte, 0x00 | 0x01) {
@@ -500,6 +502,7 @@ where
         // Search-scoped quoted-insert: a pending quote consumes the next
         // byte literally into the query, even controls/terminators.
         if state.search.quoted_pending {
+            state.record_macro_raw_keys(input.raw());
             state.search.quoted_pending = false;
             // GNU per-keystroke bell (patch 0 Bash 5.3 PTY oracle): each
             // failing emacs incremental query extension rings once.
@@ -515,10 +518,7 @@ where
         // Incremental searches allow anything bound to quoted-insert to
         // start a quote (CHANGES 8.3 2.i inside the patch 0 baseline).
         if self.is_quoted_insert_binding(bytes) {
-            let Some(search) = state.search.reverse_search.take() else {
-                return Ok(EditorOutcome::Continue);
-            };
-            state.search.reverse_search = Some(search);
+            state.record_macro_raw_keys(input.raw());
             state.search.quoted_pending = true;
             return Ok(EditorOutcome::Continue);
         }
@@ -673,6 +673,7 @@ where
                         self.ding()?;
                     }
                     state.input.changed_display = true;
+                    state.record_macro_raw_keys(input.raw());
                     return Ok(EditorOutcome::Continue);
                 };
                 let line = state.buffer.as_bytes();
@@ -705,7 +706,7 @@ where
                 } else {
                     SearchDirection::Forward
                 };
-                return self.repeat_reverse_search(state, search, direction);
+                self.repeat_reverse_search(state, search, direction)?
             }
             // GNU treats Ctrl-H and DEL alike inside a search: both remove
             // the last query character and recompute the match. Neither
@@ -739,6 +740,9 @@ where
             }
             _ => return self.update_search_with_input(state, search, input, hooks),
         };
+        // A key handed back to ordinary binding lookup is recorded there.
+        // Only keys consumed by the search itself reach this point.
+        state.record_macro_raw_keys(input.raw());
         Ok(outcome)
     }
 
@@ -764,17 +768,10 @@ where
         // when the active keymap binds it: only controls/escape sequences
         // terminate and execute. Bypass the keymap for chunks without
         // ASCII controls.
-        if !raw_meta && !bytes.is_empty() && !bytes.iter().any(|byte| byte.is_ascii_control()) {
-            search.query.extend_from_slice(bytes);
-            if self.refresh_reverse_search_match(state, &mut search, false) {
-                self.ding()?;
-            }
-            state.search.reverse_search = Some(search);
-            return Ok(EditorOutcome::Continue);
-        }
-        let command_binding = self
-            .keymap
-            .lookup(self.keymap.current(), bytes)
+        let control = bytes.iter().any(u8::is_ascii_control);
+        let command_binding = (raw_meta || control)
+            .then(|| self.keymap.lookup(self.keymap.current(), bytes))
+            .flatten()
             .filter(|binding| !matches!(binding, KeyBinding::Command(EditCommand::SelfInsert)))
             .cloned();
         // A key invoking a search command while a search is active repeats
@@ -788,12 +785,11 @@ where
             }
             _ => None,
         };
-        if !raw_meta && let Some(direction) = repeat_direction {
-            return self.repeat_reverse_search(state, search, direction);
-        }
         if raw_meta
-            || command_binding.is_some()
-            || self.keymap.has_prefix(self.keymap.current(), bytes)
+            || (control
+                && repeat_direction.is_none()
+                && (command_binding.is_some()
+                    || self.keymap.has_prefix(self.keymap.current(), bytes)))
         {
             // The draft is already live. Like Ctrl-J, resume at the scan
             // point on exhaustion, not at the last successful occurrence.
@@ -826,18 +822,21 @@ where
             }
             return self.handle_key_bytes(state, input, hooks);
         }
-        // Fragmentation-invariant: keep ASCII non-controls even when the
-        // chunk as a whole is invalid UTF-8, matching split reads.
-        let input = bytes
-            .iter()
-            .copied()
-            .filter(|byte| !byte.is_ascii_control())
-            .collect::<Vec<_>>();
-        if !input.is_empty() {
-            search.query.extend(input);
-            if self.refresh_reverse_search_match(state, &mut search, false) {
-                self.ding()?;
-            }
+        state.record_macro_raw_keys(input.raw());
+        if let Some(direction) = repeat_direction {
+            return self.repeat_reverse_search(state, search, direction);
+        }
+        let old_len = search.query.len();
+        search.query.extend(
+            bytes
+                .iter()
+                .copied()
+                .filter(|byte| !byte.is_ascii_control()),
+        );
+        if search.query.len() != old_len
+            && self.refresh_reverse_search_match(state, &mut search, false)
+        {
+            self.ding()?;
         }
         state.search.reverse_search = Some(search);
         Ok(EditorOutcome::Continue)
@@ -993,30 +992,22 @@ where
         state: &mut EditorState,
         bytes: &[u8],
     ) -> Result<EditorOutcome, ReadlineError> {
-        // Search-scoped quote: consume the next byte literally.
-        if state.search.quoted_pending {
-            state.search.quoted_pending = false;
-            let Some(mut search) = state.search.non_incremental_search.take() else {
-                return Ok(EditorOutcome::Continue);
-            };
+        let Some(mut search) = state.search.non_incremental_search.take() else {
+            return Ok(EditorOutcome::Continue);
+        };
+        state.record_macro_raw_keys(bytes);
+        if std::mem::take(&mut state.search.quoted_pending) {
             search.query.extend_from_slice(bytes);
             state.search.non_incremental_search = Some(search);
             state.input.changed_display = true;
             return Ok(EditorOutcome::Continue);
         }
-        // Non-incremental searches quote only ^V/^Q (CHANGES 8.3 2.i:
-        // "in the former case" = incremental allows any binding).
+        // Unlike incremental search, only ^V/^Q quote a byte here.
         if matches!(bytes, [0x16] | [0x11]) {
-            let Some(search) = state.search.non_incremental_search.take() else {
-                return Ok(EditorOutcome::Continue);
-            };
             state.search.non_incremental_search = Some(search);
             state.search.quoted_pending = true;
             return Ok(EditorOutcome::Continue);
         }
-        let Some(search) = state.search.non_incremental_search.take() else {
-            return Ok(EditorOutcome::Continue);
-        };
         // The query is drawn in the search prompt, and the match replaces
         // the line when the search executes, so every key redraws.
         state.input.changed_display = true;

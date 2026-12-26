@@ -987,7 +987,7 @@ where
             {
                 return;
             }
-            self.replace_from_history_at(state, search.selection.history_index(), line);
+            self.replace_from_history_at(state, search.selection.history_index(), line.as_slice());
             if search.selection.is_draft() {
                 state.undo = if search.origin.history_entry_index.is_none() {
                     search.origin.undo.clone()
@@ -1070,7 +1070,7 @@ where
                     // GNU leaves the history cursor on the accepted match, so
                     // the next navigation starts from there.
                     self.history.set_pos(index);
-                    self.replace_from_history_at(state, Some(index), &line);
+                    self.replace_from_history_at(state, Some(index), line);
                 } else {
                     self.history.set_pos(search.original_history_pos);
                     self.ding()?;

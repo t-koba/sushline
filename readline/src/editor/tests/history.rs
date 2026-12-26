@@ -70,7 +70,7 @@ fn history_beginning_loads_entry_for_fresh_state_at_current_cursor() {
         .expect("history beginning");
 
     assert_eq!(editor.history.current_index(), Some(0));
-    editor.replace_from_history(&mut state, &line);
+    editor.replace_from_history(&mut state, line);
     assert_eq!(state.buffer.as_bytes(), b"alpha old");
 }
 
@@ -389,7 +389,7 @@ fn history_search_overlay_preserves_the_origin_edit_across_navigation() {
     assert!(!state.undo_snapshot_lines().is_empty());
 
     // A search overlay displays another entry without moving the history cursor.
-    editor.replace_from_history_at(&mut state, Some(1), b"BBB");
+    editor.replace_from_history_at(&mut state, Some(1), b"BBB".as_slice());
     assert_eq!(state.buffer.as_bytes(), b"BBB");
     assert_eq!(editor.history.current_index(), Some(0));
     assert_eq!(editor.history.entries()[0].line_bytes, b"AAA EDIT");
@@ -400,7 +400,7 @@ fn history_search_overlay_preserves_the_origin_edit_across_navigation() {
         .history
         .navigate_bytes(HistoryDirection::Next, state.buffer.as_bytes().to_vec())
         .expect("next history");
-    editor.replace_from_history(&mut state, &line);
+    editor.replace_from_history(&mut state, line);
     assert_eq!(editor.history.entries()[0].line_bytes, b"AAA EDIT");
 
     // Returning to the origin restores both its edit and its undo state.
@@ -408,7 +408,7 @@ fn history_search_overlay_preserves_the_origin_edit_across_navigation() {
         .history
         .navigate_bytes(HistoryDirection::Previous, state.buffer.as_bytes().to_vec())
         .expect("previous history");
-    editor.replace_from_history(&mut state, &line);
+    editor.replace_from_history(&mut state, line);
     assert_eq!(state.buffer.as_bytes(), b"AAA EDIT");
     assert!(state.undo(
         editor.effective_editing_mode_is_vi(),
@@ -448,7 +448,7 @@ fn history_navigation_preserves_edited_entry_and_undo_ownership() {
         .history
         .navigate_bytes(HistoryDirection::Previous, state.buffer.as_bytes().to_vec())
         .expect("previous history");
-    editor.replace_from_history(&mut state, &line);
+    editor.replace_from_history(&mut state, line);
     assert_eq!(state.buffer.as_bytes(), b"alpha old");
     // The edited text and its undo state stay on the entry left behind.
     assert_eq!(
@@ -466,7 +466,7 @@ fn history_navigation_preserves_edited_entry_and_undo_ownership() {
         .navigate_bytes(HistoryDirection::Next, state.buffer.as_bytes().to_vec())
         .expect("next history");
     assert_eq!(line, b"alpha new EDIT".to_vec());
-    editor.replace_from_history(&mut state, &line);
+    editor.replace_from_history(&mut state, line);
     assert_eq!(state.buffer.as_bytes(), b"alpha new EDIT");
     assert!(!state.undo_snapshot_lines().is_empty());
     assert!(state.undo(

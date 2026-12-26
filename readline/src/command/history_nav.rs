@@ -68,7 +68,7 @@ where
                     .history
                     .beginning_bytes(state.buffer.as_bytes().to_vec())
                 {
-                    self.replace_from_history(state, &line);
+                    self.replace_from_history(state, line);
                 }
                 if already_oldest {
                     self.ding()?;
@@ -80,7 +80,7 @@ where
                 // `end_bytes` is None when the cursor is already at the end
                 // (including an empty history); GNU rings for that no-op.
                 if let Some(line) = self.history.end_bytes() {
-                    self.replace_from_history(state, &line);
+                    self.replace_from_history(state, line);
                 } else {
                     self.ding()?;
                 }
@@ -143,7 +143,7 @@ where
                         }
                         break;
                     };
-                    self.replace_from_history(state, &line);
+                    self.replace_from_history(state, line);
                     matched = true;
                 }
                 // Successful nonempty prefix recalls set mark at the line end;
@@ -179,7 +179,7 @@ where
                         .history
                         .navigate_bytes(direction, state.buffer.as_bytes().to_vec())
                     {
-                        self.replace_from_history(state, &line);
+                        self.replace_from_history(state, line);
                         if direction == HistoryDirection::Previous
                             && self.history.where_history() == before_pos
                         {
@@ -291,7 +291,7 @@ where
                     .map(|entry| entry.line_bytes.clone())
                 {
                     self.history.set_pos(index);
-                    self.replace_from_history_at(state, Some(index), &line);
+                    self.replace_from_history_at(state, Some(index), line);
                 }
                 if out_of_range {
                     self.ding()?;
@@ -332,7 +332,7 @@ where
                         )
                     };
                     if let Some(line) = found {
-                        self.replace_from_history(state, &line);
+                        self.replace_from_history(state, line);
                         matched = true;
                     } else {
                         if !matched {
@@ -430,7 +430,7 @@ where
                     if let Some(found) = found {
                         state.search.last_non_incremental_search_match_index =
                             Some(found.entry_index);
-                        self.replace_from_history(state, &found.line_bytes);
+                        self.replace_from_history(state, found.line_bytes);
                     } else {
                         self.ding()?;
                     }

@@ -1245,7 +1245,7 @@ where
     /// The current history cursor normally identifies the entry represented by
     /// `line`. Search overlays may display another entry without moving that
     /// cursor, so callers with an overlay use `replace_from_history_at`.
-    pub(crate) fn replace_from_history(&mut self, state: &mut EditorState, line: &[u8]) {
+    pub(crate) fn replace_from_history(&mut self, state: &mut EditorState, line: Vec<u8>) {
         let target = self.history.current_index();
         if state.history_entry_index.is_none() && target.is_some() {
             state.commit_pending_undo();
@@ -1269,7 +1269,7 @@ where
         &mut self,
         state: &mut EditorState,
         target: Option<usize>,
-        line: &[u8],
+        line: impl Into<Vec<u8>>,
     ) {
         let target = target.filter(|index| self.history.get(*index).is_some());
         let source = state.history_entry_index;
@@ -1293,8 +1293,9 @@ where
         }
 
         let point = state.buffer.point();
-        state.buffer = LineBuffer::from_bytes(line.to_vec());
-        state.original_line = line.to_vec();
+        let line = line.into();
+        state.original_line = line.clone();
+        state.buffer = LineBuffer::from_bytes(line);
         state.history_entry_index = target;
         state.history_modified = false;
         state.clear_undo();

@@ -91,7 +91,8 @@ decodes shell-style escape pairs. Byte-based prompt APIs preserve invalid bytes 
 lossy UTF-8 accessors are explicitly separate, and the Windows console substitutes U+FFFD for invalid bytes.
 Bracketed paste is a byte-stream convention, not an authenticated clipboard boundary: the first matching
 `ESC[201~` ends the paste, so untrusted clipboard input needs filtering or confirmation from the terminal or
-host. In the default Emacs keymap, Ctrl-V and Ctrl-Q are both `quoted-insert`; users who want an accidental
+host. Paste bytes bypass `convert-meta`, so only a literal end marker closes the paste.
+In the default Emacs keymap, Ctrl-V and Ctrl-Q are both `quoted-insert`; users who want an accidental
 Ctrl-V to leave the next terminal paste untouched can override only Ctrl-V in inputrc:
 
 ```inputrc

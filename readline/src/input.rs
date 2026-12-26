@@ -159,12 +159,14 @@ where
         if state.input.named_command.is_some() {
             return self.handle_named_command(state, input, hooks);
         }
+        // A paste is literal input, including any suffix already mapped for
+        // key lookup in the same batch as the opening marker.
+        if state.paste.bracketed_paste {
+            return self.handle_bracketed_paste_input(state, input.raw(), hooks);
+        }
         let translated = self.translate_meta_input(input);
         let input = translated.as_ref().map_or(input, PendingKey::key);
         let bytes = input.as_slice();
-        if state.paste.bracketed_paste {
-            return self.handle_bracketed_paste_input(state, input, hooks);
-        }
         if let Some(outcome) = self.handle_pending_vi_mark(state, input, hooks)? {
             return Ok(outcome);
         }
@@ -536,19 +538,19 @@ where
     fn handle_bracketed_paste_input(
         &mut self,
         state: &mut EditorState,
-        input: KeyBytes<'_>,
+        input: &[u8],
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
         let pending = &mut state.paste.bracketed_paste_pending;
-        for (index, &byte) in input.as_slice().iter().enumerate() {
+        for (index, &byte) in input.iter().enumerate() {
             // Only a marker ending at this byte can be new, even when the
             // terminal delivers the paste one byte at a time.
             pending.push(if byte == b'\r' { b'\n' } else { byte });
             if pending.ends_with(BRACKETED_PASTE_END_SEQUENCE) {
                 pending.truncate(pending.len() - BRACKETED_PASTE_END_SEQUENCE.len());
                 self.finish_bracketed_paste(state);
-                if index + 1 < input.as_slice().len() {
-                    return self.handle_key_bytes(state, input.suffix(index + 1), hooks);
+                if index + 1 < input.len() {
+                    return self.handle_bytes(state, &input[index + 1..], hooks);
                 }
                 break;
             }

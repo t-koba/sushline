@@ -430,17 +430,16 @@ fn bracketed_paste_off_guards_mark_hold_and_lone_end() {
 }
 
 #[test]
-fn bracketed_paste_preserves_trailing_bytes_in_same_chunk() {
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"\x1b[200~".to_vec()),
-        TerminalEvent::Bytes(b"hi\x1b[201~X".to_vec()),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
+fn convert_meta_applies_only_after_the_literal_paste_terminator() {
+    // Mapping 0xdb to ESC [ would end the paste early and accept on CR.
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(
+        b"\x1b[200~\xdb201~\r\xe1\x1b[201~\xe1\r".to_vec(),
+    )]);
     let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.load_inputrc_str("set enable-bracketed-paste on")
+    line.load_inputrc_str("set enable-bracketed-paste on\nset convert-meta on\n\"\\ea\": \"META\"")
         .unwrap();
     let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-    assert_eq!(result, ReadlineResult::Line(b"hiX".to_vec()));
+    assert_eq!(result, ReadlineResult::Line(b"\xdb201~\n\xe1META".to_vec()));
 }
 
 #[test]

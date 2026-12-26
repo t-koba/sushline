@@ -10,8 +10,9 @@
 
 ## Editing and completion
 
-- Large bracketed pastes no longer rescan the entire paste for every
-  incoming byte.
+- Bracketed paste now preserves high bytes even with `convert-meta` on,
+  preventing pasted text from ending the paste prematurely. Large pastes
+  also avoid repeated scans of the buffered text.
 - Completion handles large match lists and long shared prefixes faster.
   If a hook supplies a sort key containing a NUL byte, the whole list
   now uses byte order.

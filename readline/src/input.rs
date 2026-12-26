@@ -260,7 +260,18 @@ where
                 }
                 continue;
             }
-            if byte[0] == 0x03 && !state.input.quoted_insert && !state.paste.bracketed_paste {
+            // Only an unquoted input byte is an interrupt. A terminal
+            // signal takes its own path regardless of the active prompt.
+            if byte[0] == 0x03
+                && !state.input.quoted_insert
+                && !state.paste.bracketed_paste
+                && !state.search.quoted_pending
+                && !state
+                    .input
+                    .named_command
+                    .as_ref()
+                    .is_some_and(|query| query.quoted_pending)
+            {
                 self.handle_input_interrupt(state)?;
                 if state.input.interrupted {
                     return Ok((EditorOutcome::Continue, rest.to_vec(), drawn));
@@ -300,9 +311,9 @@ where
                 self.restore_isearch_line_for_editing(state, &mut search, false);
             }
             let outcome = if state.search.non_incremental_search.is_some() {
-                self.handle_non_incremental_search(state, byte, hooks)?
+                self.handle_non_incremental_search(state, byte)?
             } else if state.search.reverse_search.is_some() {
-                self.handle_reverse_search(state, byte, hooks)?
+                self.handle_reverse_search(state, byte[0], hooks)?
             } else {
                 self.handle_bytes(state, byte, hooks)?
             };

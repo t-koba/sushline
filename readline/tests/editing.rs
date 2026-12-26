@@ -3029,40 +3029,29 @@ fn search_exits_consume_numeric_argument() {
 }
 
 #[test]
-fn incremental_search_quoted_insert_quotes_control() {
-    let mut history = History::new();
-    history.push("foo\x01bar");
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"\x12".to_vec()),
-        TerminalEvent::Bytes(vec![0x16]),
-        TerminalEvent::Bytes(vec![0x01]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut line = Editor::new(isolated_config(), terminal, history);
-    let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-    assert_eq!(result, ReadlineResult::Line(b"foo\x01bar".to_vec()));
-}
-
-#[test]
-fn incremental_search_batched_quote_matches_split_reads() {
-    for events in [
-        vec![
-            TerminalEvent::Bytes(b"\x12".to_vec()),
-            TerminalEvent::Bytes(b"\x16\x01\r".to_vec()),
-        ],
-        vec![
-            TerminalEvent::Bytes(b"\x12".to_vec()),
-            TerminalEvent::Bytes(vec![0x16]),
-            TerminalEvent::Bytes(vec![0x01]),
-            TerminalEvent::Bytes(b"\r".to_vec()),
-        ],
+fn quoted_ctrl_c_is_query_input_not_an_interrupt() {
+    for (keys, expected) in [
+        (b"\x12\x16\x03\r".as_slice(), "foo\x03bar"),
+        (b"\x1bp\x16\x03\r\r", "foo\x03bar"),
+        (b"abc\x0f\x16\x03\x7fbeginning-of-line\rX\r", "Xabc"),
     ] {
-        let mut history = History::new();
-        history.push("foo\x01bar");
-        let terminal = MemoryTerminal::with_events(events);
-        let mut line = Editor::new(isolated_config(), terminal, history);
-        let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-        assert_eq!(result, ReadlineResult::Line(b"foo\x01bar".to_vec()));
+        for chunk in [1, keys.len()] {
+            let mut history = History::new();
+            history.push("foo\x03bar");
+            let terminal = MemoryTerminal::with_events(
+                keys.chunks(chunk)
+                    .map(|bytes| TerminalEvent::Bytes(bytes.to_vec()))
+                    .collect(),
+            );
+            let mut line = Editor::new(isolated_config(), terminal, history);
+            line.load_inputrc_str("\"\\ep\": non-incremental-reverse-search-history\n\"\\C-o\": execute-named-command").unwrap();
+            let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
+            assert_eq!(
+                result,
+                ReadlineResult::Line(expected.as_bytes().to_vec()),
+                "{keys:?}, chunk={chunk}"
+            );
+        }
     }
 }
 
@@ -3109,24 +3098,6 @@ fn incremental_search_ignores_unquoted_nul_and_extends_query() {
         let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
         assert_eq!(result, ReadlineResult::Line(b"abx".to_vec()), "{keys:?}");
     }
-}
-
-#[test]
-fn non_incremental_search_ctrl_v_quotes_control() {
-    let mut history = History::new();
-    history.push("foo\x01bar");
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"\x1bp".to_vec()),
-        TerminalEvent::Bytes(vec![0x16]),
-        TerminalEvent::Bytes(vec![0x01]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut line = Editor::new(isolated_config(), terminal, history);
-    line.load_inputrc_str("\"\\ep\": non-incremental-reverse-search-history")
-        .unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-    assert_eq!(result, ReadlineResult::Line(b"foo\x01bar".to_vec()));
 }
 
 #[test]

@@ -8,122 +8,27 @@ where
     pub(super) fn handle_reverse_search(
         &mut self,
         state: &mut EditorState,
-        bytes: &[u8],
+        byte: u8,
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
-        if bytes.len() > 1 {
-            return self.handle_reverse_search_batched(state, bytes, hooks);
-        }
+        // The input dispatcher already splits batches. Only unquoted UTF-8
+        // query characters need to collect more than one byte here.
         if state.search.quoted_pending || !self.multibyte_isearch() {
-            return self.handle_reverse_search_single(state, KeyBytes::new(bytes), hooks);
+            return self.handle_reverse_search_single(state, KeyBytes::new(&[byte]), hooks);
         }
-        // In a UTF-8 locale the query extends one whole character at a time.
-        // Dispatching an incomplete prefix would search with invalid bytes
-        // and ring before the character arrives; buffer it like a vi key.
-        let pending = state.input.pending_char_bytes.clone();
-        let Some((first, rest)) = take_pending_character(state, bytes, false) else {
+        let pending = &mut state.input.pending_char_bytes;
+        if pending.is_empty() && byte.is_ascii() {
+            return self.handle_reverse_search_single(state, KeyBytes::new(&[byte]), hooks);
+        }
+        pending.push(byte);
+        if is_incomplete_utf8_prefix(pending) {
             return Ok(EditorOutcome::Continue);
-        };
-        if !pending.is_empty() && !rest.is_empty() {
-            return self.append_invalid_search_prefix(state, &pending, bytes[0], hooks);
         }
-        let outcome = self.handle_reverse_search_single(state, KeyBytes::new(&first), hooks)?;
-        if !matches!(outcome, EditorOutcome::Continue) || rest.is_empty() {
-            return Ok(outcome);
+        let unit = std::mem::take(pending);
+        if unit.len() > 1 && std::str::from_utf8(&unit).is_err() {
+            return self.append_invalid_search_prefix(state, &unit[..unit.len() - 1], byte, hooks);
         }
-        // An invalid prefix can end on a fresh byte that is not its
-        // continuation. `first` is the stale prefix; dispatch `rest` too so
-        // the following key is not lost.
-        self.handle_reverse_search(state, &rest, hooks)
-    }
-
-    fn handle_reverse_search_batched(
-        &mut self,
-        state: &mut EditorState,
-        bytes: &[u8],
-        hooks: &mut impl Hooks,
-    ) -> Result<EditorOutcome, ReadlineError> {
-        // Fragmentation-invariant: a batched chunk mixing query bytes with
-        // search controls must agree with split reads. Dispatch per byte,
-        // keeping multi-byte non-SelfInsert bindings atomic so batched
-        // escape sequences still terminate-and-execute as one unit.
-        let mut pos = 0;
-        while pos < bytes.len() {
-            if state.search.reverse_search.is_none() {
-                return self.handle_bytes(state, &bytes[pos..], hooks);
-            }
-            if state.search.quoted_pending {
-                let single = [bytes[pos]];
-                let outcome =
-                    self.handle_reverse_search_single(state, KeyBytes::new(&single), hooks)?;
-                if !matches!(outcome, EditorOutcome::Continue) {
-                    return Ok(outcome);
-                }
-                pos += 1;
-                continue;
-            }
-            let suffix = &bytes[pos..];
-            if self.multibyte_isearch() && first_unit_len(suffix) > 1 {
-                // Match split reads: a UTF-8 query byte group is one
-                // extension, not several failing invalid-byte queries.
-                let pending = state.input.pending_char_bytes.clone();
-                let Some((first, _)) = take_pending_character(state, suffix, false) else {
-                    return Ok(EditorOutcome::Continue);
-                };
-                if !pending.is_empty() && std::str::from_utf8(&first).is_err() {
-                    // The buffered prefix cannot be completed by this byte;
-                    // consume only that byte from the batch. The rest of the
-                    // batch remains a fresh sequence of search keys.
-                    let outcome =
-                        self.append_invalid_search_prefix(state, &pending, suffix[0], hooks)?;
-                    if !matches!(outcome, EditorOutcome::Continue) {
-                        return Ok(outcome);
-                    }
-                    pos += 1;
-                    continue;
-                }
-                let len = first.len() - pending.len();
-                let outcome =
-                    self.handle_reverse_search_single(state, KeyBytes::new(&first), hooks)?;
-                if !matches!(outcome, EditorOutcome::Continue) {
-                    return Ok(outcome);
-                }
-                pos += len;
-                continue;
-            }
-            if let Some((len, binding)) = self
-                .keymap
-                .longest_matching_prefix(self.keymap.current(), suffix)
-                .map(|(len, binding)| (len, binding.clone()))
-            {
-                let first_is_search_control =
-                    matches!(suffix[0], b'\r' | b'\n' | 0x07 | 0x12 | 0x13 | 0x7f)
-                        || self.is_isearch_terminator(&suffix[0..1]);
-                if len > 1
-                    && !first_is_search_control
-                    && !matches!(binding, KeyBinding::Command(EditCommand::SelfInsert))
-                {
-                    let chunk = suffix[..len].to_vec();
-                    let outcome =
-                        self.handle_reverse_search_single(state, KeyBytes::new(&chunk), hooks)?;
-                    if !matches!(outcome, EditorOutcome::Continue) {
-                        return Ok(outcome);
-                    }
-                    pos += len;
-                    continue;
-                }
-            } else if self.keymap.has_prefix(self.keymap.current(), suffix) {
-                return self.handle_reverse_search_single(state, KeyBytes::new(suffix), hooks);
-            }
-            let single = [bytes[pos]];
-            let outcome =
-                self.handle_reverse_search_single(state, KeyBytes::new(&single), hooks)?;
-            if !matches!(outcome, EditorOutcome::Continue) {
-                return Ok(outcome);
-            }
-            pos += 1;
-        }
-        Ok(EditorOutcome::Continue)
+        self.handle_reverse_search_single(state, KeyBytes::new(&unit), hooks)
     }
 
     /// Refresh the displayed match and report whether the scan failed.
@@ -1086,30 +991,6 @@ where
     }
 
     pub(super) fn handle_non_incremental_search(
-        &mut self,
-        state: &mut EditorState,
-        bytes: &[u8],
-        hooks: &mut impl Hooks,
-    ) -> Result<EditorOutcome, ReadlineError> {
-        if bytes.len() > 1 {
-            let mut pos = 0;
-            while pos < bytes.len() {
-                if state.search.non_incremental_search.is_none() {
-                    return self.handle_bytes(state, &bytes[pos..], hooks);
-                }
-                let single = [bytes[pos]];
-                let outcome = self.handle_non_incremental_single(state, &single)?;
-                if !matches!(outcome, EditorOutcome::Continue) {
-                    return Ok(outcome);
-                }
-                pos += 1;
-            }
-            return Ok(EditorOutcome::Continue);
-        }
-        self.handle_non_incremental_single(state, bytes)
-    }
-
-    fn handle_non_incremental_single(
         &mut self,
         state: &mut EditorState,
         bytes: &[u8],

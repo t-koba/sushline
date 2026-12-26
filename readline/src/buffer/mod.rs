@@ -204,6 +204,10 @@ impl LineBuffer {
         String::from_utf8_lossy(&self.bytes).into_owned()
     }
 
+    pub(crate) fn into_bytes(self) -> Vec<u8> {
+        self.bytes
+    }
+
     /// As bytes.
     pub fn as_bytes(&self) -> &[u8] {
         &self.bytes

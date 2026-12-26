@@ -2277,6 +2277,18 @@ fn bash_readline_and_sushline_navigate_after_nonincremental_search() {
     // just found; the forward case starts mid-history so it must pass
     // `bar foo` and find `bar new`.
     for (inputrc, keys, expected) in [
+        // Correct a query word, then run the search.
+        (
+            "\"\\C-o\": non-incremental-reverse-search-history",
+            b"\x0ffoo bad-word\x17old\r\r".as_slice(),
+            "foo old",
+        ),
+        // Kill the query, cancel with empty backspace and yank into the draft.
+        (
+            "\"\\C-o\": non-incremental-reverse-search-history",
+            b"draft\x0f text\x15\x7f\x19\r".as_slice(),
+            "draft text",
+        ),
         // Returning from the newest match restores the unsaved edit and undo.
         (
             "\"\\C-o\": non-incremental-reverse-search-history",

@@ -1074,50 +1074,53 @@ where
                 state.search.last_non_incremental_search_direction = Some(search.direction);
                 state.search.last_non_incremental_search_match_index = found_index;
                 state.after_non_kill_command();
-                Ok(EditorOutcome::Continue)
+                return Ok(EditorOutcome::Continue);
             }
-            &[0x1b] if search.vi => {
-                // GNU vi non-incremental search treats ESC as query text, not
-                // an abort key: a history entry containing ESC is matchable.
-                let mut search = search;
-                search.query.extend_from_slice(bytes);
-                state.search.non_incremental_search = Some(search);
-                state.input.changed_display = true;
-                Ok(EditorOutcome::Continue)
-            }
-            // GNU rings on a non-incremental abort (C-g or ESC);
-            // incremental search stays quiet.
-            &[0x07] | &[0x1b] => {
-                state.search.quoted_pending = false;
+            // Vi treats ESC as query text, not an abort key.
+            [0x1b] if search.vi => search.query.push(0x1b),
+            [0x07 | 0x1b] => {
                 state.buffer = LineBuffer::from_bytes(search.original_line);
                 state.history_entry_index = search.original_history_entry_index;
                 state.undo = search.original_undo;
                 self.history.set_pos(search.original_history_pos);
                 self.ding()?;
                 state.after_non_kill_command();
-                Ok(EditorOutcome::Continue)
+                return Ok(EditorOutcome::Continue);
             }
-            &[0x08] | &[0x7f] => {
-                let mut search = search;
+            [0x08 | 0x7f] => {
+                if search.query.is_empty() {
+                    // The draft is still live. Leave the prompt silently.
+                    state.after_non_kill_command();
+                    return Ok(EditorOutcome::Continue);
+                }
                 let cut = last_search_query_character_start(&search.query);
                 search.query.truncate(cut);
-                state.search.non_incremental_search = Some(search);
-                Ok(EditorOutcome::Continue)
             }
-            _ => {
-                // Fragmentation-invariant: keep ASCII non-controls even for
-                // invalid chunks, matching split reads.
-                let mut search = search;
-                search.query.extend(
-                    bytes
-                        .iter()
-                        .copied()
-                        .filter(|byte| !byte.is_ascii_control()),
-                );
-                state.search.non_incremental_search = Some(search);
-                Ok(EditorOutcome::Continue)
+            [0x15 | 0x17] => {
+                // Query kills can be yanked later, but aren't draft edits.
+                let killed = if bytes == [0x15] {
+                    std::mem::take(&mut search.query)
+                } else {
+                    let mut query = LineBuffer::from_bytes(search.query);
+                    let word = query.unix_word_rubout();
+                    search.query = query.into_bytes();
+                    word
+                };
+                if killed.is_empty() {
+                    self.ding()?;
+                } else {
+                    state.push_kill(killed, KillDirection::Backward, self.kill_append_allowed());
+                }
             }
+            _ => search.query.extend(
+                bytes
+                    .iter()
+                    .copied()
+                    .filter(|byte| !byte.is_ascii_control()),
+            ),
         }
+        state.search.non_incremental_search = Some(search);
+        Ok(EditorOutcome::Continue)
     }
 }
 

@@ -37,6 +37,8 @@
   existing permissions.
 - Start a non-incremental history search with `^` to match only the start
   of a line, including in vi `/` and `?` searches and their repeats.
+  Ctrl-W kills the last query word, Ctrl-U kills the whole query, and
+  Backspace on an empty query returns to editing.
 - After `fetch-history` or a non-incremental search, moving past the newest
   entry restores your draft and its undo history.
 - With a negative count, `history-search-backward` now skips an unrelated

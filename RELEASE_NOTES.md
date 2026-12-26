@@ -51,6 +51,7 @@ Redisplay and horizontal scrolling use less temporary memory. Large pastes,
 counted edits, word motions, transpositions and bracket searches avoid repeated
 work. History recall, search, expansion and argument extraction handle long
 commands more efficiently. Ending a search no longer copies the saved undo stack.
+Repeated case-insensitive history searches avoid redundant scans.
 Completion handles long shared prefixes faster and uses less
 memory when matching filenames, users, hosts and glob patterns, completing quoted words,
 editing mid-word, removing duplicates, listing or exporting matches and

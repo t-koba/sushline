@@ -1002,9 +1002,12 @@ fn history_prefix_backward_matching(
     matches: impl Fn(&[u8]) -> bool,
 ) -> Option<Vec<u8>> {
     let start = history.where_history().min(history.len());
-    // Preserve the public API's saved-current-edit side effect, but do not
-    // trust its ASCII match: the locale matcher is authoritative per entry.
-    history.search_prefix_backward_bytes_with_case(prefix, current, true);
+    // Only the unsaved line needs the backend's draft bookkeeping. On a
+    // positioned entry an ASCII scan could traverse the rest of history
+    // on every repeat even when the locale match is one entry away.
+    if start == history.len() {
+        history.search_prefix_backward_bytes_with_case(prefix, current, true);
+    }
     select_backward_match(history, start, matches)
 }
 
@@ -1045,8 +1048,8 @@ fn history_prefix_forward_matching(
     }
 }
 
-pub(crate) fn history_substring_forward_with_locale(
-    history: &mut impl HistoryBackend,
+pub(crate) fn history_substring_forward_with_locale<H: HistoryBackend>(
+    history: &mut H,
     needle: &[u8],
     current: Vec<u8>,
     ignore_case: bool,
@@ -1071,9 +1074,8 @@ fn history_substring_forward_matching(
     matches: impl Fn(&[u8]) -> bool,
 ) -> Option<Vec<u8>> {
     let start = history.where_history();
-    // Keep current-edit bookkeeping while rejecting ASCII-only matches below.
-    history.search_containing_forward_from_cursor_bytes_with_case(needle, current, true);
     if start >= history.len() {
+        history.search_containing_forward_from_cursor_bytes_with_case(needle, current, true);
         return None;
     }
     let current_matches = matches(&history.get(start)?.line_bytes);
@@ -1090,8 +1092,8 @@ fn history_substring_forward_matching(
     }
 }
 
-pub(crate) fn history_substring_backward_with_locale(
-    history: &mut impl HistoryBackend,
+pub(crate) fn history_substring_backward_with_locale<H: HistoryBackend>(
+    history: &mut H,
     needle: &[u8],
     current: Vec<u8>,
     ignore_case: bool,
@@ -1116,8 +1118,9 @@ fn history_substring_backward_matching(
     matches: impl Fn(&[u8]) -> bool,
 ) -> Option<Vec<u8>> {
     let start = history.where_history().min(history.len());
-    // Keep current-edit bookkeeping while rejecting ASCII-only matches below.
-    history.search_containing_backward_from_cursor_bytes_with_case(needle, current, true);
+    if start == history.len() {
+        history.search_containing_backward_from_cursor_bytes_with_case(needle, current, true);
+    }
     select_backward_match(history, start, matches)
 }
 

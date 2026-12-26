@@ -5,6 +5,16 @@ impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
 {
+    // Navigation searches save the current edit only when starting on the
+    // unsaved line. Every successful step leaves the cursor on an entry.
+    fn search_draft(&self, state: &EditorState) -> Vec<u8> {
+        if self.history.current_index().is_none() {
+            state.buffer.as_bytes().to_vec()
+        } else {
+            Vec::new()
+        }
+    }
+
     fn start_incremental_search(
         &mut self,
         state: &mut EditorState,
@@ -94,12 +104,6 @@ where
                 let locale = locale_lowercase.as_ref();
                 let arg = state.take_numeric_arg().unwrap_or(1);
                 let forward = (command == EditCommand::HistorySearchForward) != (arg < 0);
-                // Only the first backward step can leave the unsaved draft.
-                let mut draft = if !forward && arg != 0 {
-                    state.buffer.as_bytes().to_vec()
-                } else {
-                    Vec::new()
-                };
                 let mut matched = false;
                 for _ in 0..arg.unsigned_abs() {
                     let found = if forward {
@@ -129,10 +133,11 @@ where
                             true
                         })
                     } else {
+                        let draft = self.search_draft(state);
                         history_prefix_backward_with_locale(
                             &mut self.history,
                             &prefix,
-                            std::mem::take(&mut draft),
+                            draft,
                             ignore_case,
                             locale,
                         )
@@ -304,7 +309,6 @@ where
             "history-substring-search-forward" | "history-substring-search-backward" => {
                 let forward = command == "history-substring-search-forward";
                 let needle = state.history_navigation_needle();
-                let current = state.buffer.as_bytes().to_vec();
                 let ignore_case = self.flag(BoolVariable::SearchIgnoreCase);
                 let locale_lowercase = self.search_locale_lowercase(ignore_case);
                 let arg = state.take_numeric_arg().unwrap_or(1);
@@ -313,24 +317,20 @@ where
                 let search_forward = (arg >= 0) == forward;
                 let mut matched = false;
                 let mut all_matched = true;
+                let search = if search_forward {
+                    history_substring_forward_with_locale::<H>
+                } else {
+                    history_substring_backward_with_locale::<H>
+                };
                 for _ in 0..count {
-                    let found = if search_forward {
-                        history_substring_forward_with_locale(
-                            &mut self.history,
-                            &needle,
-                            current.clone(),
-                            ignore_case,
-                            locale_lowercase.as_ref(),
-                        )
-                    } else {
-                        history_substring_backward_with_locale(
-                            &mut self.history,
-                            &needle,
-                            current.clone(),
-                            ignore_case,
-                            locale_lowercase.as_ref(),
-                        )
-                    };
+                    let draft = self.search_draft(state);
+                    let found = search(
+                        &mut self.history,
+                        &needle,
+                        draft,
+                        ignore_case,
+                        locale_lowercase.as_ref(),
+                    );
                     if let Some(line) = found {
                         self.replace_from_history(state, line);
                         matched = true;

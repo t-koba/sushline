@@ -18,8 +18,8 @@ mod write;
 
 #[cfg(test)]
 use self::read::{
-    load_default_file_from_environment, read_default_file_from_environment, read_history_joined,
-    read_history_per_line_records, read_history_records,
+    HistoryLines, load_default_file_from_environment, read_default_file_from_environment,
+    read_history_joined, read_history_per_line_records,
 };
 #[cfg(test)]
 use self::write::{history_tmp_path, unique_tmp_path, write_atomic, write_in_place};
@@ -96,18 +96,6 @@ impl History {
             cfg!(windows),
             policy,
         )
-    }
-}
-
-/// The explicitly selected timestamp marker that enables generated
-/// timestamps, or `None` for the implicit default `#` behavior. `None` and
-/// `Some(0)` keep the existing no-timestamp result for command lines without
-/// an explicit record; any other `Some(marker)` (including explicit
-/// `Some(b'#')`) generates `<marker><current Unix seconds>` records.
-fn explicit_timestamp_marker(timestamp_marker: Option<u8>) -> Option<u8> {
-    match timestamp_marker {
-        Some(marker) if marker != 0 => Some(marker),
-        _ => None,
     }
 }
 

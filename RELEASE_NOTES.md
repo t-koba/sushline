@@ -53,7 +53,8 @@
   the link changes during truncation, protecting the new target from overwrite.
   On Unix and Windows, truncation and append both recheck the locked file
   before writing so a waiting append follows a replacement.
-- Failed `load_file` reads leave history intact. Reverting an edit after a
+- Timestamp-enabled imports read the first line only once, even for ranges.
+  Failed `load_file` reads leave history intact. Reverting an edit after a
   joined range import no longer makes `append_new_to_file` duplicate a
   continuation. Unix appends respect the umask for new files and preserve
   existing permissions.

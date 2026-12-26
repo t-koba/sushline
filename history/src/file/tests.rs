@@ -664,22 +664,12 @@ fn capped_load_matches_unbounded_streaming_import() {
     // thousands of equivalent comparisons without strengthening parity.
     for fixture in fixtures {
         fs::write(&path, fixture.bytes).unwrap();
+        let lines = HistoryLines::new(fs::File::open(&path).unwrap(), fixture.options).unwrap();
         let (full, leading_full) = if fixture.options.multiline == HistoryMultiline::Joined {
-            let (records, _, _, leading_unmarked) = read_history_joined(
-                fs::File::open(&path).unwrap(),
-                None,
-                fixture.options.nul_policy,
-                fixture.options.timestamp_marker,
-            )
-            .unwrap();
+            let (records, _, leading_unmarked) = read_history_joined(lines, None).unwrap();
             (records, leading_unmarked)
         } else {
-            (
-                read_history_records(fs::File::open(&path).unwrap(), fixture.options)
-                    .unwrap()
-                    .0,
-                false,
-            )
+            (read_history_per_line_records(lines).unwrap(), false)
         };
 
         for &cap in fixture.caps {
@@ -723,12 +713,8 @@ fn per_line_streaming_read_matches_collected_import() {
     };
 
     let direct = History::read_file_with_options(&path, options).unwrap();
-    let (collected, _) = read_history_per_line_records(
-        fs::File::open(&path).unwrap(),
-        options.nul_policy,
-        options.timestamp_marker,
-    )
-    .unwrap();
+    let lines = HistoryLines::new(fs::File::open(&path).unwrap(), options).unwrap();
+    let collected = read_history_per_line_records(lines).unwrap();
     let mut expected = History::new();
     expected.import_records(collected, None);
 

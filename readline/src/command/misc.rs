@@ -144,16 +144,17 @@ where
             }
             EditCommand::PrintLastKbdMacro => {
                 if let Some(macro_bytes) = &state.macro_state.last_keyboard_macro {
-                    let macro_bytes = macro_bytes.bytes.clone();
+                    let macro_bytes = macro_bytes.clone();
                     let (display, edited) =
                         self.completion_hook(state, hooks, |hooks, editor| {
-                            hooks.display_keyboard_macro(&macro_bytes, editor)
+                            hooks.display_keyboard_macro(&macro_bytes.bytes, editor)
                         })?;
                     if edited {
                         return Ok(EditorOutcome::Continue);
                     }
                     let display = display.unwrap_or_else(|| {
-                        crate::keymap::KeySequence::new(macro_bytes).display_inputrc_body()
+                        crate::keymap::KeySequence::new(macro_bytes.bytes.clone())
+                            .display_inputrc_body()
                     });
                     self.write_below_rendered_line(state, &display)?;
                     self.write_tracked_newline(state)?;

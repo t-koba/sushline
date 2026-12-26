@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crate::keymap::{EditCommand, KeyBinding};
 
 use super::EditorState;
@@ -29,7 +31,7 @@ impl MacroInput {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct MacroState {
     pub(crate) keyboard_macro: Option<MacroInput>,
-    pub(crate) last_keyboard_macro: Option<MacroInput>,
+    pub(crate) last_keyboard_macro: Option<Arc<MacroInput>>,
     pub(crate) replaying_macro: bool,
     pub(crate) last_recorded_self_insert: bool,
     pub(crate) inputrc_macro_depth: usize,
@@ -54,11 +56,15 @@ impl EditorState {
     /// The caller handles the active-recording case via
     /// [`Self::abort_keyboard_macro_definition`]; this helper only resets to
     /// a fresh (or appended) definition when not already recording.
-    pub(crate) fn start_keyboard_macro(&mut self, append_previous: bool) -> Option<MacroInput> {
+    pub(crate) fn start_keyboard_macro(
+        &mut self,
+        append_previous: bool,
+    ) -> Option<Arc<MacroInput>> {
         let previous_macro = append_previous
             .then(|| self.macro_state.last_keyboard_macro.clone())
             .flatten();
-        self.macro_state.keyboard_macro = Some(previous_macro.clone().unwrap_or_default());
+        self.macro_state.keyboard_macro =
+            Some(previous_macro.as_deref().cloned().unwrap_or_default());
         self.macro_state.last_recorded_self_insert = false;
         self.macro_state.numeric_arg_recording_start = None;
         previous_macro
@@ -74,7 +80,7 @@ impl EditorState {
             macro_bytes.ends.retain(|&end| end <= start);
         }
         if let Some(macro_bytes) = self.macro_state.keyboard_macro.take() {
-            self.macro_state.last_keyboard_macro = Some(macro_bytes);
+            self.macro_state.last_keyboard_macro = Some(Arc::new(macro_bytes));
         }
         self.macro_state.last_recorded_self_insert = false;
     }

@@ -157,7 +157,7 @@ where
     pub(crate) pending_initial_column: Option<usize>,
     pub(crate) history_expansion_state: HistoryExpansionState,
     pub(crate) kill_ring: Vec<Vec<u8>>,
-    pub(crate) last_keyboard_macro: Option<MacroInput>,
+    pub(crate) last_keyboard_macro: Option<std::sync::Arc<MacroInput>>,
     pub(crate) keyboard_macro_recording: Option<MacroInput>,
     pub(crate) pending_macro_replay: MacroInput,
     pub(crate) last_incremental_search: Option<Vec<u8>>,

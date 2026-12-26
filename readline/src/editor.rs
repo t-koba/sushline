@@ -1240,6 +1240,17 @@ where
         }
     }
 
+    /// Jump from the draft to a stored entry without stepping through history.
+    /// The caller saves the corresponding undo state from the live edit or
+    /// the search origin, depending on whether a preview is active.
+    pub(crate) fn leave_history_draft(&mut self, index: usize, draft: Vec<u8>) {
+        let mut cursor = self.history.cursor_state();
+        cursor.position = index;
+        cursor.pending_edit_restore = false;
+        cursor.current_edit = draft;
+        self.history.restore_cursor_state(cursor);
+    }
+
     /// Replace the buffer with a history line, preserving the edit left behind.
     ///
     /// The current history cursor normally identifies the entry represented by

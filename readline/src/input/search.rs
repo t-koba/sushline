@@ -231,11 +231,7 @@ where
             if search.origin.history_entry_index.is_none() {
                 // Leaving the draft via search bypasses normal navigation.
                 // Save both halves together for next-history or a later search.
-                let mut cursor = self.history.cursor_state();
-                cursor.position = index;
-                cursor.pending_edit_restore = false;
-                cursor.current_edit = std::mem::take(&mut search.origin.line);
-                self.history.restore_cursor_state(cursor);
+                self.leave_history_draft(index, std::mem::take(&mut search.origin.line));
                 state.draft_undo = Some(Box::new(std::mem::take(&mut search.origin.undo)));
             } else {
                 self.history.set_pos(index);

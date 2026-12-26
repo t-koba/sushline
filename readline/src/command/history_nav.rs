@@ -295,8 +295,12 @@ where
                     .get(index)
                     .map(|entry| entry.line_bytes.clone())
                 {
-                    self.history.set_pos(index);
-                    self.replace_from_history_at(state, Some(index), line);
+                    if state.history_entry_index.is_none() {
+                        self.leave_history_draft(index, state.buffer.as_bytes().to_vec());
+                    } else {
+                        self.history.set_pos(index);
+                    }
+                    self.replace_from_history(state, line);
                 }
                 if out_of_range {
                     self.ding()?;

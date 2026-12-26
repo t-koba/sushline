@@ -5697,6 +5697,15 @@ fn bash_and_sushline_fetch_history_counts_follow_the_cursor() {
         (fetch, &five[..], "", Some("-1"), "X\r", "fiveX"),
         (fetch, &five[..], "", Some("-5"), "X\r", "oneX"),
         (fetch, &five[..], "", Some("-6"), "X\r", "oneX"),
+        // Return to the draft and undo only the insertion at its beginning.
+        (
+            fetch,
+            &five[..],
+            "draft\x01X",
+            Some("5"),
+            "\x0e\x1f\r",
+            "draft",
+        ),
         // After one Ctrl-P the position bounds positive numbers and anchors
         // negative ones; the fetched entry becomes the current one.
         (fetch, &five[..], "\x10", Some("4"), "X\r", "fourX"),

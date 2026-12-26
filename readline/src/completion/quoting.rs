@@ -35,6 +35,10 @@ pub(super) struct FilenameSegment {
 }
 
 impl CompletionEdit {
+    pub(super) fn original_word(&self) -> &[u8] {
+        self.line.get(self.start..self.end).unwrap_or_default()
+    }
+
     pub(super) fn select_builtin_filename(
         &mut self,
         _context: &crate::completion::CompletionContext,
@@ -351,13 +355,8 @@ pub(super) fn quote_filename_bytes_with_separators(
     out
 }
 
-pub(super) fn skip_completed_suffix_bytes(replacement: &[u8], suffix: &[u8]) -> Vec<u8> {
-    let overlap = completed_suffix_overlap_len(replacement, suffix);
-    replacement[..replacement.len().saturating_sub(overlap)].to_vec()
-}
-
 pub(super) fn completed_suffix_overlap_len(replacement: &[u8], suffix: &[u8]) -> usize {
-    (1..=suffix.len())
+    (1..=suffix.len().min(replacement.len()))
         .rev()
         .find(|count| replacement.ends_with(&suffix[..*count]))
         .unwrap_or(0)
@@ -372,20 +371,10 @@ pub(super) fn completion_suffix_overlap_len(completion: &[u8], suffix: &[u8]) ->
         .count()
 }
 
-pub(super) fn completion_suffix_bytes(edit: &CompletionEdit, state: &EditorState) -> Vec<u8> {
-    completion_suffix_bytes_at(edit.end, state)
-}
-
-pub(super) fn completion_suffix_bytes_at(end: usize, state: &EditorState) -> Vec<u8> {
-    state
-        .buffer
-        .as_bytes()
-        .get(end..)
+pub(super) fn completion_suffix(raw: &[u8]) -> &[u8] {
+    raw.split(u8::is_ascii_whitespace)
+        .next()
         .unwrap_or_default()
-        .iter()
-        .copied()
-        .take_while(|byte| !byte.is_ascii_whitespace())
-        .collect::<Vec<_>>()
 }
 
 pub(super) fn insert_disabled_completion_key(state: &mut EditorState, key: &[u8]) -> bool {

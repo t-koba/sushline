@@ -273,7 +273,7 @@ where
                     response,
                     completion_type == CompletionType::MenuCompleteBackward,
                     old_menu_complete,
-                    &edit,
+                    edit,
                     hooks,
                 )?;
             }
@@ -881,7 +881,7 @@ where
             quoted_ranges: Vec::new(),
             quote_override: None,
             ansi_c_quote,
-            line: line.clone(),
+            line,
             point,
             filename_segment: None,
             builtin_filename_completion: false,

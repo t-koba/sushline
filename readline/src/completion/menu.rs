@@ -5,7 +5,7 @@ use crate::completion::insert::{
     should_append_completion_char,
 };
 use crate::completion::quoting::{
-    CompletionEdit, completion_suffix_bytes_at, completion_suffix_overlap_len,
+    CompletionEdit, completion_suffix, completion_suffix_overlap_len,
 };
 use crate::completion::{CompletionAction, CompletionResponse, CompletionType};
 use crate::editor::{Editor, ReadlineError};
@@ -20,7 +20,6 @@ struct MenuCompleteContext {
     edit: CompletionEdit,
     end: usize,
     previous_match_index: Option<usize>,
-    original: Vec<u8>,
     quote_hook_ansi_c_closer_available: bool,
 }
 
@@ -42,7 +41,7 @@ where
         response: CompletionResponse,
         backward: bool,
         old_menu_complete: bool,
-        edit: &CompletionEdit,
+        edit: CompletionEdit,
         hooks: &mut impl Hooks,
     ) -> Result<(), ReadlineError> {
         if response.candidates.is_empty() {
@@ -55,18 +54,16 @@ where
         }
         if response.candidates.len() == 1 {
             let completion_type = menu_completion_type(backward);
-            self.insert_completion_response(state, response, edit, completion_type, hooks)?;
+            self.insert_completion_response(state, response, &edit, completion_type, hooks)?;
             return Ok(());
         }
 
-        let original = state.buffer.range_bytes(edit.start, edit.end);
         let context = MenuCompleteContext {
-            edit: edit.clone(),
             end: edit.end,
             previous_match_index: None,
             quote_hook_ansi_c_closer_available: edit.ansi_c_quote
                 && has_ansi_c_closer(edit.line.get(edit.start..).unwrap_or_default()),
-            original,
+            edit,
         };
         self.menu_complete_with_context(
             state,
@@ -89,7 +86,6 @@ where
         let context = MenuCompleteContext {
             end: previous.end,
             previous_match_index: Some(previous.index),
-            original: previous.original,
             quote_hook_ansi_c_closer_available: previous.quote_hook_ansi_c_closer_available,
             edit: previous.edit,
         };
@@ -121,7 +117,14 @@ where
         );
         let completion_type = menu_completion_type(backward);
         let skip_completed_text = self.variable_is_on("skip-completed-text");
-        let suffix = completion_suffix_bytes_at(context.end, state);
+        let suffix = completion_suffix(
+            state
+                .buffer
+                .as_bytes()
+                .get(context.end..)
+                .unwrap_or_default(),
+        );
+        let suffix_range = context.end..context.end + suffix.len();
         let quoted_filename_completion = context.edit.quote.is_some()
             && response.options.filenames
             && response.options.quote_filename();
@@ -146,7 +149,7 @@ where
                 Some(_) => &[],
                 None => candidate,
             };
-            completion_suffix_overlap_len(candidate_suffix, &suffix)
+            completion_suffix_overlap_len(candidate_suffix, suffix)
         } else {
             0
         };
@@ -180,9 +183,27 @@ where
             replacement_bytes.push(b'\'');
         }
         if old_menu_complete && ring_on_prefix {
-            replacement_bytes.clone_from(&context.original);
+            replacement_bytes.clear();
+            replacement_bytes.extend_from_slice(context.edit.original_word());
         }
-        let quoted_suffix_overlap = if next_index > 0 {
+        if self.menu_complete_display(
+            state,
+            &response,
+            &context.edit,
+            context.previous_match_index,
+            next_index,
+            hooks,
+        )? {
+            return Ok(());
+        }
+        // Hook edits abort the cycle above. Reborrow the current menu tail,
+        // which may already be shorter than the initial draft's suffix.
+        let suffix = state
+            .buffer
+            .as_bytes()
+            .get(suffix_range)
+            .unwrap_or_default();
+        let suffix_overlap = if next_index > 0 {
             completion_suffix_overlap
                 + preserve_quoted_filename_closer(
                     &response,
@@ -195,17 +216,6 @@ where
         } else {
             0
         };
-        if self.menu_complete_display(
-            state,
-            &response,
-            &context.edit,
-            context.previous_match_index,
-            next_index,
-            hooks,
-        )? {
-            return Ok(());
-        }
-        let suffix_overlap = quoted_suffix_overlap;
         if next_index > 0
             && !is_directory
             && !is_custom_ansi_c_quote(&context.edit, &replacement_bytes, quote_hook_used)
@@ -214,7 +224,7 @@ where
                 &response,
                 &context.edit,
                 completion_type,
-                &suffix,
+                suffix,
                 suffix_overlap,
                 response.candidates[next_index - 1].replacement_bytes(),
                 &mut replacement_bytes,
@@ -247,7 +257,6 @@ where
         state.completion.menu_completion = Some(MenuCompletionState {
             index: next_index,
             end: context.edit.start + replacement_bytes.len(),
-            original: context.original,
             quote_hook_ansi_c_closer_available: context.quote_hook_ansi_c_closer_available,
             edit: context.edit,
             response,
@@ -311,7 +320,7 @@ where
                 editor,
                 expand_tilde,
             )
-            .unwrap_or_else(|| context.original.clone());
+            .unwrap_or_else(|| context.edit.original_word().to_vec());
             return (replacement, false, false);
         }
         let CompletionReplacement {

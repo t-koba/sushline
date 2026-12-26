@@ -24,7 +24,6 @@ pub(crate) struct MenuCompletionState {
     pub(crate) index: usize,
     pub(crate) edit: CompletionEdit,
     pub(crate) end: usize,
-    pub(crate) original: Vec<u8>,
     // Retain the original closer when cycling a custom ANSI-C spelling.
     pub(crate) quote_hook_ansi_c_closer_available: bool,
     pub(crate) response: std::sync::Arc<CompletionResponse>,

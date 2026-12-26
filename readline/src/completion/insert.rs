@@ -228,7 +228,7 @@ where
                 hooks,
             );
         }
-        let raw_word = edit.line.get(edit.start..edit.end).unwrap_or_default();
+        let raw_word = edit.original_word();
         let quoted_filenames = response.options.filenames && response.options.quote_filename();
         let menu_completion = matches!(
             completion_type,
@@ -255,7 +255,7 @@ where
         let expand_tilde = self.variables.is_on("expand-tilde");
         if response.candidates.len() == 1 {
             let candidate = &response.candidates[0];
-            let suffix = completion_suffix_bytes(edit, state);
+            let suffix = completion_suffix(edit.line.get(edit.end..).unwrap_or_default());
             // Only an exact typed filename prefix can justify consuming its right suffix.
             let filename_options = self.filename_options();
             let filename_case_insensitive_prefix_only_match = skip_completed_text
@@ -298,7 +298,7 @@ where
                         &response,
                         edit,
                         is_directory,
-                        &suffix,
+                        suffix,
                         &mut replacement_bytes,
                         quote_hook_used,
                     )
@@ -317,7 +317,7 @@ where
                 let overlap = if filename_case_insensitive_prefix_only_match {
                     0
                 } else {
-                    completed_suffix_overlap_len(&replacement_bytes, &suffix)
+                    completed_suffix_overlap_len(&replacement_bytes, suffix)
                 };
                 if overlap == suffix.len() {
                     consumed = suffix.len();
@@ -349,7 +349,7 @@ where
                     &response,
                     edit,
                     completion_type,
-                    &suffix,
+                    suffix,
                     consumed,
                     candidate.replacement_bytes(),
                     &mut replacement_bytes,
@@ -411,9 +411,9 @@ where
                     shell_escaped_regular_filename && edit.quote == Some('\'');
                 let raw_suffix = state.buffer.as_bytes().get(edit.end..).unwrap_or_default();
                 let suffix = if shell_escaped_regular_filename && edit.quote == Some('"') {
-                    double_quoted_filename_suffix(raw_suffix).to_vec()
+                    double_quoted_filename_suffix(raw_suffix)
                 } else {
-                    completion_suffix_bytes(edit, state)
+                    completion_suffix(raw_suffix)
                 };
                 let mut consumed = 0;
                 if skip_completed_text {
@@ -421,15 +421,15 @@ where
                         consumed = skipped_filename_prefix_overlap(
                             common_prefix,
                             edit.matching_word(),
-                            &suffix,
+                            suffix,
                             raw_suffix,
                             edit.quote,
                             shell_escaped_regular_filename,
                             &self.filename_options(),
                         );
                     } else {
-                        replacement_bytes =
-                            skip_completed_suffix_bytes(&replacement_bytes, &suffix);
+                        let overlap = completed_suffix_overlap_len(&replacement_bytes, suffix);
+                        replacement_bytes.truncate(replacement_bytes.len() - overlap);
                     }
                 }
                 if single_quoted_regular_filename && raw_suffix.starts_with(b"'\\''") {
@@ -454,7 +454,7 @@ where
                         &response,
                         edit,
                         completion_type,
-                        &suffix,
+                        suffix,
                         consumed,
                         common_prefix,
                         &mut replacement_bytes,
@@ -689,7 +689,7 @@ where
             },
             editor,
         ) {
-            let raw_word = edit.line.get(edit.start..edit.end).unwrap_or_default();
+            let raw_word = edit.original_word();
             let mut quoted = quoted;
             if edit.ansi_c_quote
                 && quoted.starts_with(b"$'")

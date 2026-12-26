@@ -86,12 +86,13 @@ where
         // ordering could not change the prefix, recomputing gives that row
         // whether or not pruning changed the candidates, so no snapshot of
         // every spelling is needed to decide.
-        if !order_sensitive
-            || before_prune.iter().map(Vec::as_slice).ne(response
+        let pruning_changed = before_prune.as_ref().is_some_and(|snapshot| {
+            snapshot.iter().map(Vec::as_slice).ne(response
                 .candidates
                 .iter()
                 .map(CompletionCandidate::replacement_bytes))
-        {
+        });
+        if !order_sensitive || pruning_changed {
             prefix = export_prefix(&response, utf8_locale).0;
         }
         let filename_options = FilenameOptions::from_variables(&self.variables);

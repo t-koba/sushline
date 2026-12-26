@@ -691,7 +691,7 @@ where
             "vi-put" => {
                 let bytewise = self.char_motion_is_bytewise();
                 let count = repeat_count(state.take_numeric_arg());
-                if state.vi_put(key != b"P", count, bytewise) {
+                if state.vi_put(key != b"P", count, bytewise)? {
                     let change = state.vi_key_sequence_for_change(key);
                     state.set_vi_redo(change);
                     state.kill.last_was_vi_put = true;
@@ -729,7 +729,7 @@ where
                         }
                         let count = explicit.unwrap_or(1).max(1) as u32;
                         let start = state.buffer.point();
-                        state.buffer.insert_repeated_bytes(&original.text, count);
+                        state.buffer.insert_repeated_bytes(&original.text, count)?;
                         state.record_insertion(start);
                         if state.buffer.point() > 0 {
                             state.move_backward_unit(bytewise);
@@ -744,7 +744,7 @@ where
                             EditorState::vi_change_with_count(&change.keys, count);
                     }
                     if let Some((command, count)) = vi_put_redo(&change.keys) {
-                        if !state.vi_put(command == b'p', count.max(1) as u32, bytewise) {
+                        if !state.vi_put(command == b'p', count.max(1) as u32, bytewise)? {
                             state.after_non_kill_command();
                         }
                         // GNU remembers a count typed for this put: a later

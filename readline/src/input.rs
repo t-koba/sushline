@@ -518,8 +518,9 @@ where
             state.input.quoted_insert = false;
             state.input.quoted_single_byte = true;
             state.record_macro_raw_keys(bytes);
-            self.insert_literal(state, bytes);
+            let result = self.insert_literal(state, bytes);
             state.input.quoted_single_byte = false;
+            result?;
             // GNU quotes the lead byte of a multibyte key as a normal literal,
             // then applies bytewise overwrite to the continuation bytes that
             // follow it. Arm that tail only for the vi replace case.
@@ -549,7 +550,7 @@ where
         let take = remaining.min(bytes.len() as u32) as usize;
         state.record_macro_raw_keys(&bytes[..take]);
         for byte in &bytes[..take] {
-            self.insert_literal_with_count(state, &[*byte], 1);
+            self.insert_literal_with_count(state, &[*byte], 1)?;
             state.input.quoted_insert_remaining -= 1;
         }
         if state.input.quoted_insert_remaining == 0 {
@@ -757,9 +758,9 @@ where
         self.handle_character_suffix(state, input, rest, hooks)
     }
 
-    fn insert_literal(&mut self, state: &mut EditorState, bytes: &[u8]) {
+    fn insert_literal(&mut self, state: &mut EditorState, bytes: &[u8]) -> std::io::Result<()> {
         let count = repeat_count(state.take_numeric_arg());
-        self.insert_literal_with_count(state, bytes, count);
+        self.insert_literal_with_count(state, bytes, count)
     }
 
     fn begin_literal_insert(&self, state: &mut EditorState, single_byte: bool, overwrites: bool) {
@@ -771,13 +772,18 @@ where
         );
     }
 
-    fn insert_literal_with_count(&mut self, state: &mut EditorState, bytes: &[u8], count: u32) {
+    fn insert_literal_with_count(
+        &mut self,
+        state: &mut EditorState,
+        bytes: &[u8],
+        count: u32,
+    ) -> std::io::Result<()> {
         let overwrites = state.overwrite_mode
             && state.buffer.point() < state.buffer.len_bytes()
             && !state.input.quoted_single_byte;
         self.begin_literal_insert(state, count == 1 && bytes.len() == 1, overwrites);
         if !state.overwrite_mode {
-            state.buffer.insert_repeated_bytes(bytes, count);
+            state.buffer.insert_repeated_bytes(bytes, count)?;
         } else {
             let bytewise = self.char_motion_is_bytewise();
             let raw_overwrite = state.input.quoted_multibyte_tail
@@ -826,6 +832,7 @@ where
         }
         state.record_vi_insert_bytes(bytes);
         state.after_self_insert();
+        Ok(())
     }
 
     fn handle_numeric_argument_continuation(
@@ -1486,7 +1493,7 @@ where
         }
         if !insertable.is_empty() {
             state.record_macro_binding(&insertable, &KeyBinding::Command(EditCommand::SelfInsert));
-            self.insert_literal(state, &insertable);
+            self.insert_literal(state, &insertable)?;
             return Ok(EditorOutcome::Continue);
         }
         // Unbound input with nothing insertable still ends the argument:

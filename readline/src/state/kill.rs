@@ -138,7 +138,12 @@ impl EditorState {
 
     /// Both a direct put and dot insert all copies at one position. In
     /// particular, repeating P must not insert inside the preceding copy.
-    pub(crate) fn vi_put(&mut self, after: bool, count: u32, bytewise: bool) -> bool {
+    pub(crate) fn vi_put(
+        &mut self,
+        after: bool,
+        count: u32,
+        bytewise: bool,
+    ) -> std::io::Result<bool> {
         self.commit_pending_undo();
         self.kill.last_was_kill = false;
         self.kill.last_yank = None;
@@ -153,18 +158,18 @@ impl EditorState {
             .and_then(|register| self.vi.vi_registers.get(&register.to_ascii_lowercase()))
             .or_else(|| self.kill.kill_ring.last().map(Arc::as_ref))
         else {
-            return false;
+            return Ok(false);
         };
         let yank_len = text.len();
         let start = self.buffer.point();
-        self.buffer.insert_repeated_bytes(text, count);
+        self.buffer.insert_repeated_bytes(text, count)?;
         let end = self.buffer.point();
         if end > start {
             self.move_backward_unit(bytewise);
         }
         self.after_non_kill_command();
         self.record_vi_put(start, end, yank_len, after.then_some(point));
-        true
+        Ok(true)
     }
 }
 

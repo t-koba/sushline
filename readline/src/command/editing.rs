@@ -190,9 +190,9 @@ where
                             text.chars().filter(|ch| !ch.is_control()).collect();
                         state
                             .buffer
-                            .insert_repeated_bytes(printable.as_bytes(), count);
+                            .insert_repeated_bytes(printable.as_bytes(), count)?;
                     } else {
-                        state.buffer.insert_repeated_bytes(key, count);
+                        state.buffer.insert_repeated_bytes(key, count)?;
                     }
                 } else if control {
                     for _ in 0..count {
@@ -522,7 +522,7 @@ where
                     self.keymap.current_builtin() == KeyMapName::ViInsert,
                     false,
                 );
-                state.buffer.insert_repeated_bytes(b"\t", count);
+                state.buffer.insert_repeated_bytes(b"\t", count)?;
                 state.after_self_insert();
             }
             "tilde-expand" | "vi-tilde-expand" => {

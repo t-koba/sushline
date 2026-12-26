@@ -10,15 +10,14 @@
 ## Editing and replay
 
 - Bracketed paste inserts once, even with a numeric prefix or in overwrite
-  mode. The next typed character still overwrites as usual. Vi `.` repeats
-  pasted or quoted text literally, so a newline in a change cannot accept
-  the line during replay, even across consecutive repeats. Repeating `R`
-  replaces the recorded number of characters, not the number of bytes in
-  the replacement text. After a
-  rubout or kill in vi insert mode, `.` repeats only the new insertion.
-  After the first Escape it uses the last insertion group, without keeping
-  a separate copy of everything typed. Undoing a repeated insertion returns
-  the cursor to its start even when the following text is identical.
+  mode. The next typed character still overwrites as usual.
+- Vi `.` repeats pasted and quoted text literally, including newlines, even
+  across consecutive repeats. Repeating `R` replaces the recorded number of
+  characters rather than bytes. After the first Escape or an insert-mode
+  rubout or kill, `.` uses the last insertion group. Undo returns to the
+  start of a repeated insertion even when the following text is identical.
+- If the line buffer cannot reserve space for repeated text, the read
+  returns `ReadlineError::Io` (`OutOfMemory`) instead of panicking.
 - Accepting a line now returns the edit buffer directly, avoiding an extra
   copy even for large pastes. Reading multiple queued lines no longer
   copies all remaining input after each line.

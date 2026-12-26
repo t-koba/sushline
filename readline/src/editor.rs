@@ -1200,33 +1200,35 @@ where
     /// `revert-all-at-newline` is enabled.
     fn commit_history_edit(&mut self, state: &mut EditorState, index: usize) {
         state.commit_pending_undo();
-        let original = if self.flag(BoolVariable::RevertAllAtNewline)
+        let Some(entry) = self.history.get(index) else {
+            return;
+        };
+        let line_changed = entry.line_bytes != state.buffer.as_bytes();
+        let undo_changed = !state.undo_matches_history(&entry.undo_list);
+        // Browsing alone must not grow or scan the list of edits to revert.
+        if !line_changed && !undo_changed {
+            return;
+        }
+        if self.flag(BoolVariable::RevertAllAtNewline)
             && !state
                 .committed_history_edits
                 .iter()
                 .any(|edit| edit.index == index)
         {
-            self.history.get(index).map(|entry| {
-                (
-                    entry.line_bytes.clone(),
-                    entry.undo_list.clone(),
-                    entry.modified,
-                )
-            })
-        } else {
-            None
-        };
-        self.history
-            .set_line_bytes(index, state.buffer.as_bytes().to_vec());
-        self.history
-            .set_undo_list(index, state.undo_snapshot_lines());
-        if let Some((line_bytes, undo_list, modified)) = original {
             state.committed_history_edits.push(CommittedHistoryEdit {
                 index,
-                line_bytes,
-                undo_list,
-                modified,
+                line_bytes: entry.line_bytes.clone(),
+                undo_list: entry.undo_list.clone(),
+                modified: entry.modified,
             });
+        }
+        if line_changed {
+            self.history
+                .set_line_bytes(index, state.buffer.as_bytes().to_vec());
+        }
+        if undo_changed {
+            self.history
+                .set_undo_list(index, state.undo_snapshot_lines());
         }
     }
 
@@ -1290,24 +1292,21 @@ where
         line: impl Into<Vec<u8>>,
     ) {
         let target = target.filter(|index| self.history.get(*index).is_some());
-        let source = state.history_entry_index;
-        let source_is_current = source.is_some_and(|index| self.history.get(index).is_some());
-        let same_source = source_is_current && source == target;
-
-        if source_is_current && let Some(index) = source {
-            if same_source {
+        if let Some(index) = state.history_entry_index {
+            if Some(index) == target {
+                // Keep the live line, which may be newer than the stored one.
                 state.commit_pending_undo();
-                self.history
-                    .set_undo_list(index, state.undo_snapshot_lines());
-            } else {
-                self.commit_history_edit(state, index);
+                if self
+                    .history
+                    .get(index)
+                    .is_some_and(|entry| !state.undo_matches_history(&entry.undo_list))
+                {
+                    self.history
+                        .set_undo_list(index, state.undo_snapshot_lines());
+                }
+                return;
             }
-        }
-
-        // A line already owned by this entry is a no-op even when the buffer
-        // contains an edit newer than the stored line.
-        if same_source {
-            return;
+            self.commit_history_edit(state, index);
         }
 
         let point = state.buffer.point();

@@ -340,6 +340,17 @@ impl EditorState {
         true
     }
 
+    pub(crate) fn undo_matches_history(&self, saved: &[HistoryUndoEntry]) -> bool {
+        let current = &self.undo.undo_stack;
+        current.len() == saved.len()
+            && current.iter().zip(saved).all(|(a, b)| {
+                a.start == b.start
+                    && a.undo_point == b.undo_point
+                    && a.deleted == b.deleted
+                    && a.inserted == b.inserted
+            })
+    }
+
     pub(crate) fn undo_snapshot_lines(&self) -> Vec<HistoryUndoEntry> {
         self.undo
             .undo_stack

@@ -174,38 +174,6 @@ fn vi_put_redo(change: &[u8]) -> Option<(u8, i32)> {
     Some((command, count))
 }
 
-/// A saved vi insertion is replayed by stuffing its text at the current point
-/// and backing up over the last inserted character. A count typed before
-/// `i`/`I`/`a`/`A` does not multiply the insertion, so its saved repeat is one.
-struct ViInsertRedo<'a> {
-    command: u8,
-    text: &'a [u8],
-}
-
-fn vi_insert_redo(change: &[u8]) -> Option<ViInsertRedo<'_>> {
-    let digit_len = change
-        .iter()
-        .take_while(|byte| byte.is_ascii_digit())
-        .count();
-    let rest = &change[digit_len..];
-    let command = *rest.first()?;
-    if !matches!(command, b'i' | b'I' | b'a' | b'A') {
-        return None;
-    }
-    let end = if rest.last() == Some(&0x1b) {
-        rest.len() - 1
-    } else {
-        rest.len()
-    };
-    if end <= 1 {
-        return None;
-    }
-    Some(ViInsertRedo {
-        command,
-        text: &rest[1..end],
-    })
-}
-
 impl<T, H: HistoryBackend> Editor<T, H>
 where
     T: TerminalIo,
@@ -256,6 +224,7 @@ where
                 if !state.vi.command_mode_entered {
                     state.clear_undo();
                     state.vi.command_mode_entered = true;
+                    let mut initial = std::mem::take(&mut state.vi.initial_insert_bytes);
                     // The redo synthesis is separate from the undo reset: a
                     // cancelled operator persists across reads and must keep
                     // its redo, but GNU still frees the undo list each read.
@@ -271,21 +240,25 @@ where
                             .last_vi_change
                             .as_ref()
                             .and_then(|change| {
-                                change.iter().copied().find(|byte| !byte.is_ascii_digit())
+                                change
+                                    .keys
+                                    .iter()
+                                    .copied()
+                                    .find(|byte| !byte.is_ascii_digit())
                             })
                             .is_none_or(|byte| matches!(byte, b'i' | b'I' | b'a' | b'A'));
                         if prior_is_insert {
                             if state.vi.vi_insert_change.is_none()
-                                && !state.vi.initial_insert_bytes.is_empty()
-                                && state.vi.initial_insert_bytes == state.buffer.as_bytes()
+                                && !initial.is_empty()
+                                && initial == state.buffer.as_bytes()
                             {
-                                let bytes = state.buffer.as_bytes();
-                                let mut change = vec![b'i'];
-                                change.extend_from_slice(&bytes[vi_initial_redo_start(bytes)..]);
-                                change.push(b'\x1b');
-                                state.set_initial_insert_vi_redo(change);
-                            } else if !state.vi.initial_insert_bytes.is_empty()
-                                || !state.vi.last_change_is_initial_insert
+                                initial.drain(..vi_initial_redo_start(&initial));
+                                state.set_initial_insert_vi_redo(ViChange {
+                                    keys: vec![b'i'],
+                                    text: initial,
+                                    exit: vec![0x1b],
+                                });
+                            } else if !initial.is_empty() || !state.vi.last_change_is_initial_insert
                             {
                                 // Editing the initial text before this read's
                                 // first ESC, or carrying an explicit insert redo
@@ -565,7 +538,7 @@ where
             }
             "vi-change-char" => {
                 state.input.pending_replace = true;
-                state.vi.vi_insert_change = Some(state.vi_key_sequence_for_change(key));
+                state.vi.vi_insert_change = Some(state.vi_key_sequence_for_change(key).into());
                 state.after_non_kill_command();
             }
             "vi-change-to" => {
@@ -753,22 +726,14 @@ where
                 }
                 if let Some(original) = state.vi.last_vi_change.clone() {
                     let explicit = state.take_numeric_arg().filter(|count| *count != 0);
-                    let bytes = match explicit {
-                        Some(count) => EditorState::vi_change_with_count(&original, count).into(),
-                        None => original.clone(),
-                    };
-                    if let Some((command, count)) = vi_put_redo(&bytes) {
-                        if !state.vi_put(command == b'p', count.max(1) as u32, bytewise) {
-                            state.after_non_kill_command();
-                        }
-                        // GNU remembers a count typed for this put: a later
-                        // plain dot repeats that count, not the older one.
-                        state.set_vi_redo(bytes);
-                        return Ok(EditorOutcome::Continue);
-                    }
-                    if let Some(insert) = vi_insert_redo(&bytes) {
+                    // Initial and explicit insertions repeat their literal text.
+                    // Only a count on dot multiplies the insertion.
+                    if let Some(command @ (b'i' | b'I' | b'a' | b'A')) =
+                        original.keys.iter().copied().find(|b| !b.is_ascii_digit())
+                        && !original.text.is_empty()
+                    {
                         state.record_undo();
-                        match insert.command {
+                        match command {
                             b'I' => state.buffer.move_beginning(),
                             b'a' => {
                                 state.move_forward_unit(bytewise);
@@ -777,15 +742,29 @@ where
                             _ => {}
                         }
                         let count = explicit.unwrap_or(1).max(1) as u32;
-                        state.buffer.insert_repeated_bytes(insert.text, count);
+                        state.buffer.insert_repeated_bytes(&original.text, count);
                         if state.buffer.point() > 0 {
                             state.move_backward_unit(bytewise);
                         }
-                        state.set_vi_redo(original);
+                        state.restore_vi_redo(original);
                         state.after_non_kill_command();
                         return Ok(EditorOutcome::Continue);
                     }
-                    return self.replay_vi_change(state, bytes, hooks);
+                    let mut change = original;
+                    if let Some(count) = explicit {
+                        std::sync::Arc::make_mut(&mut change).keys =
+                            EditorState::vi_change_with_count(&change.keys, count);
+                    }
+                    if let Some((command, count)) = vi_put_redo(&change.keys) {
+                        if !state.vi_put(command == b'p', count.max(1) as u32, bytewise) {
+                            state.after_non_kill_command();
+                        }
+                        // GNU remembers a count typed for this put: a later
+                        // plain dot repeats that count, not the older one.
+                        state.restore_vi_redo(change);
+                        return Ok(EditorOutcome::Continue);
+                    }
+                    return self.replay_vi_change(state, change, hooks);
                 }
                 state.after_non_kill_command();
             }

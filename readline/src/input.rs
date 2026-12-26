@@ -744,7 +744,7 @@ where
                 state.push_kill(displaced, KillDirection::Forward, false);
             }
             if let Some(mut change) = state.vi.vi_insert_change.take() {
-                change.extend_from_slice(first);
+                change.keys.extend_from_slice(first);
                 state.set_vi_redo(change);
             }
             state.after_non_kill_command();
@@ -1041,10 +1041,11 @@ where
     /// A zero-width vi change is replayed without its trailing ESC: in vi
     /// command mode the ESC backs point onto the inserted text, but GNU
     /// leaves the redo point after it, so a later dot edits the next span.
-    fn vi_change_replay_omits_escape(bytes: &[u8]) -> bool {
-        let Some(body) = bytes.strip_suffix(b"\x1b") else {
+    fn vi_change_replay_omits_escape(change: &ViChange) -> bool {
+        let body = &change.keys;
+        if change.exit != b"\x1b" {
             return false;
-        };
+        }
         let motion = body
             .iter()
             .position(|byte| !byte.is_ascii_digit())
@@ -1056,49 +1057,57 @@ where
     pub(super) fn replay_vi_change(
         &mut self,
         state: &mut EditorState,
-        original_change: std::sync::Arc<Vec<u8>>,
+        original_change: std::sync::Arc<ViChange>,
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
-        let bytes = original_change.as_slice();
-        let omit_escape = Self::vi_change_replay_omits_escape(bytes);
+        let omit_escape = Self::vi_change_replay_omits_escape(&original_change);
         if omit_escape {
             state.vi.zero_width_redo_replays += 1;
             state.vi.replaying_vi_change = true;
         }
-        let replay = if omit_escape {
-            &bytes[..bytes.len() - 1]
-        } else {
-            bytes
-        };
-        // Replay a valid change character by character and an invalid one
-        // byte by byte, with one loop owning the replay bookkeeping.
-        let valid_utf8 = std::str::from_utf8(replay).is_ok();
-        let mut rest = replay;
+        let mut outcome = self.replay_vi_keys(state, &original_change.keys, hooks)?;
+        if matches!(outcome, EditorOutcome::Continue) {
+            // Pasted and quoted text can contain newlines, ESC or bound keys.
+            // Dispatch only the recorded command and its exit as keystrokes.
+            if !original_change.text.is_empty()
+                && self.keymap.current_builtin() == KeyMapName::ViInsert
+            {
+                self.insert_literal_with_count(state, &original_change.text, 1);
+            }
+            if omit_escape {
+                state.finish_vi_insert_change(&[]);
+                self.keymap.set_current(KeyMapName::ViCommand);
+                state.after_non_kill_command();
+                if state.vi.zero_width_redo_replays > 1 {
+                    state.record_noop_undo();
+                }
+            } else {
+                outcome = self.replay_vi_keys(state, &original_change.exit, hooks)?;
+            }
+        }
+        state.restore_vi_redo(original_change);
+        state.vi.replaying_vi_change = false;
+        Ok(outcome)
+    }
+
+    fn replay_vi_keys(
+        &mut self,
+        state: &mut EditorState,
+        mut rest: &[u8],
+        hooks: &mut impl Hooks,
+    ) -> Result<EditorOutcome, ReadlineError> {
+        let valid_utf8 = std::str::from_utf8(rest).is_ok();
         while !rest.is_empty() {
             let (unit, tail) = if valid_utf8 {
                 split_first_unit(rest)
             } else {
                 split_first_byte(rest)
             };
-            rest = tail;
             let outcome = self.handle_bytes(state, unit, hooks)?;
             if !matches!(outcome, EditorOutcome::Continue) {
-                state.vi.replaying_vi_change = omit_escape;
-                state.set_vi_redo(original_change);
                 return Ok(outcome);
             }
-        }
-        if omit_escape {
-            state.finish_vi_insert_change(&[]);
-            self.keymap.set_current(KeyMapName::ViCommand);
-            state.after_non_kill_command();
-            if state.vi.zero_width_redo_replays > 1 {
-                state.record_noop_undo();
-            }
-        }
-        state.set_vi_redo(original_change);
-        if omit_escape {
-            state.vi.replaying_vi_change = false;
+            rest = tail;
         }
         Ok(EditorOutcome::Continue)
     }

@@ -226,6 +226,18 @@ fn inputrc_and_quoted_insert_cases() {
 }
 
 #[test]
+fn vi_dot_repeats_pasted_change_text_without_dispatching_newlines() {
+    let keys = b"abc\x1b0s\x1b[200~X\nY\x1b[201~\x1bl.A!\r";
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
+    let mut line = Editor::new(isolated_config(), terminal, History::new());
+    line.load_inputrc_str("set editing-mode vi\n").unwrap();
+    assert_eq!(
+        line.read_line(Prompt::new("> "), &mut ()).unwrap(),
+        ReadlineResult::Line(b"X\nYX\nYc!".to_vec())
+    );
+}
+
+#[test]
 fn inputrc_can_make_ctrl_v_harmless_before_bracketed_paste() {
     let terminal = MemoryTerminal::with_events(vec![
         TerminalEvent::Bytes(vec![0x16]),

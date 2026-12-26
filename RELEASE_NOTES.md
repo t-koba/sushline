@@ -10,7 +10,9 @@
 ## Editing and replay
 
 - Bracketed paste inserts once, even with a numeric prefix or in overwrite
-  mode. The next typed character still overwrites as usual.
+  mode. The next typed character still overwrites as usual. Vi `.` repeats
+  pasted or quoted text literally, so a newline in a change cannot accept
+  the line during replay.
 - Accepting a line now returns the edit buffer directly, avoiding an extra
   copy even for large pastes. Reading multiple queued lines no longer
   copies all remaining input after each line.

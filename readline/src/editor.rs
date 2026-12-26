@@ -171,7 +171,7 @@ where
     pub(crate) pending_macro_replay: MacroInput,
     pub(crate) search_memory: SearchMemory,
     pub(crate) last_char_search: Option<(CharSearchMode, char)>,
-    pub(crate) last_vi_change: Option<std::sync::Arc<Vec<u8>>>,
+    pub(crate) last_vi_change: Option<std::sync::Arc<ViChange>>,
     /// Readline-compatible completion globals retained across line reads.
     pub(crate) readline_completion: ReadlineCompletionMetadata,
     pub(crate) last_change_is_cancelled_operator: bool,

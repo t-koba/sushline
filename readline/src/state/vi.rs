@@ -3,6 +3,23 @@ use std::sync::Arc;
 
 use super::EditorState;
 
+/// Dot replays the command and exit keys, never the inserted bytes as keys.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ViChange {
+    pub(crate) keys: Vec<u8>,
+    pub(crate) text: Vec<u8>,
+    pub(crate) exit: Vec<u8>,
+}
+
+impl From<Vec<u8>> for ViChange {
+    fn from(keys: Vec<u8>) -> Self {
+        Self {
+            keys,
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ViModeState {
     pub(crate) pending_char_search: Option<CharSearchMode>,
@@ -14,14 +31,14 @@ pub(crate) struct ViModeState {
     pub(crate) vi_operator: Option<ViOperator>,
     pub(crate) vi_operator_key: Option<Vec<u8>>,
     pub(crate) vi_count_keys: Vec<u8>,
-    pub(crate) last_vi_change: Option<Arc<Vec<u8>>>,
+    pub(crate) last_vi_change: Option<Arc<ViChange>>,
     /// GNU records a cancelled vi operator as a redo that appends a blank at
     /// the end of the line and rings, replacing the previous change.
     pub(crate) last_change_is_cancelled_operator: bool,
     /// Whether the redo change was synthesized from an uninterrupted initial
     /// insertion rather than recorded from an explicit vi command.
     pub(crate) last_change_is_initial_insert: bool,
-    pub(crate) vi_insert_change: Option<Vec<u8>>,
+    pub(crate) vi_insert_change: Option<ViChange>,
     /// True while `replay_vi_change` feeds a recorded command back in; new
     /// changes recorded during replay must not reset the replay counter.
     pub(crate) replaying_vi_change: bool,
@@ -79,14 +96,18 @@ impl EditorState {
         }
     }
 
-    pub(crate) fn set_vi_redo(&mut self, change: impl Into<Arc<Vec<u8>>>) {
+    pub(crate) fn set_vi_redo(&mut self, change: impl Into<ViChange>) {
+        self.restore_vi_redo(Arc::new(change.into()));
+    }
+
+    pub(crate) fn restore_vi_redo(&mut self, change: Arc<ViChange>) {
         self.note_new_vi_change();
-        self.vi.last_vi_change = Some(change.into());
+        self.vi.last_vi_change = Some(change);
         self.vi.last_change_is_cancelled_operator = false;
         self.vi.last_change_is_initial_insert = false;
     }
 
-    pub(crate) fn set_initial_insert_vi_redo(&mut self, change: Vec<u8>) {
+    pub(crate) fn set_initial_insert_vi_redo(&mut self, change: ViChange) {
         self.vi.last_vi_change = Some(change.into());
         self.vi.last_change_is_cancelled_operator = false;
         self.vi.last_change_is_initial_insert = true;
@@ -105,7 +126,7 @@ impl EditorState {
         self.note_new_vi_change();
         let mut change = std::mem::take(&mut self.vi.vi_count_keys);
         change.extend_from_slice(key);
-        self.vi.vi_insert_change = Some(change);
+        self.vi.vi_insert_change = Some(change.into());
     }
 
     pub(crate) fn record_vi_insert_bytes(&mut self, key: &[u8]) {
@@ -113,13 +134,13 @@ impl EditorState {
             self.vi.initial_insert_bytes.extend_from_slice(key);
         }
         if let Some(change) = self.vi.vi_insert_change.as_mut() {
-            change.extend_from_slice(key);
+            change.text.extend_from_slice(key);
         }
     }
 
     pub(crate) fn finish_vi_insert_change(&mut self, key: &[u8]) {
         if let Some(mut change) = self.vi.vi_insert_change.take() {
-            change.extend_from_slice(key);
+            change.exit.extend_from_slice(key);
             self.set_vi_redo(change);
         }
     }
@@ -149,7 +170,7 @@ impl EditorState {
 
     pub(crate) fn finish_vi_operator_change(&mut self, op: ViOperator, change: Vec<u8>) {
         if matches!(op, ViOperator::Change) {
-            self.vi.vi_insert_change = Some(change.clone());
+            self.vi.vi_insert_change = Some(change.clone().into());
         }
         self.note_new_vi_change();
         self.set_vi_redo(change);

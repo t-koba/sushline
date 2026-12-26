@@ -2866,19 +2866,23 @@ fn undo_numeric_arg_multi_insert_opens_own_entry() {
 }
 
 #[test]
-fn undo_multi_byte_literal_opens_own_entry() {
-    // `ab` groups, quoted-insert `XY` in one chunk (bytes.len() > 1) commits
-    // it first, so one undo leaves `ab`.
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"ab".to_vec()),
-        TerminalEvent::Bytes(vec![0x16]),
-        TerminalEvent::Bytes(b"XY".to_vec()),
-        TerminalEvent::Bytes(vec![0x1f]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut line = Editor::new(isolated_config(), terminal, History::new());
-    let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-    assert_eq!(result, ReadlineResult::Line(b"ab".to_vec()));
+fn undo_distinguishes_a_quoted_key_from_a_multi_byte_paste() {
+    // A terminal event is not an edit boundary. Ctrl-V quotes only X;
+    // the following Y is typed normally, even when both arrive together.
+    for (prefix, suffix, expected) in [
+        (b"\x16".as_slice(), b"".as_slice(), ""),
+        (b"\x1b[200~", b"\x1b[201~", "ab"),
+    ] {
+        let events = [b"ab", prefix, b"XY", suffix, b"\x1f\r"]
+            .into_iter()
+            .filter(|bytes| !bytes.is_empty())
+            .map(|bytes| TerminalEvent::Bytes(bytes.to_vec()))
+            .collect();
+        let terminal = MemoryTerminal::with_events(events);
+        let mut line = Editor::new(isolated_config(), terminal, History::new());
+        let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
+        assert_eq!(result, ReadlineResult::Line(expected.as_bytes().to_vec()));
+    }
 }
 
 #[test]

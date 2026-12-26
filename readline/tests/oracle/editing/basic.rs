@@ -3242,6 +3242,11 @@ fn bash_and_sushline_match_overwrite_undo_and_paste() {
     let inputrc = "\"\\C-p\": overwrite-mode\n";
     let cases = [
         (
+            "quoted_key_extends_insert_run",
+            b"ab\x16XY\x1f\r".as_slice(),
+            "",
+        ),
+        (
             "overwrite_undo_restores_point_before_last_key",
             b"abcdef\x01\x10XY\x1fZ\r".as_slice(),
             "XZcdef",

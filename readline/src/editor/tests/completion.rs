@@ -706,25 +706,13 @@ fn glob_completion_hides_dotfiles_unless_pattern_starts_with_dot() {
 
 #[test]
 fn completion_display_honors_layout_variables() {
-    let items = vec![
-        "alpha".to_string(),
-        "beta".to_string(),
-        "gamma".to_string(),
-        "delta".to_string(),
-    ];
-    let items = CompletionDisplayItems::new(&items);
+    let labels = ["alpha", "beta", "gamma", "end  ", "z"].map(String::from);
+    let items = CompletionDisplayItems::new(&labels);
     assert_eq!(
-        items.format(16, false, false),
-        vec!["alpha  gamma", "beta   delta"]
+        items.format(16, false),
+        ["alpha  end  ", "beta   z", "gamma"]
     );
-    assert_eq!(
-        items.format(16, true, false),
-        vec!["alpha  beta", "gamma  delta"]
-    );
-    assert_eq!(
-        items.format(16, false, true),
-        vec!["alpha  gamma  ", "beta   delta  "]
-    );
+    assert_eq!(items.format(16, true), ["alpha  beta", "gamma  end  ", "z"]);
 }
 
 #[test]
@@ -734,9 +722,9 @@ fn completion_display_reserves_final_column_at_width_boundary() {
         .collect::<Vec<_>>();
 
     let display = CompletionDisplayItems::new(&items);
-    assert_eq!(display.format(20, true, false), items);
+    assert_eq!(display.format(20, true), items);
     assert_eq!(
-        display.format(21, true, false),
+        display.format(21, true),
         vec![
             "alpha-01  alpha-02",
             "alpha-03  alpha-04",
@@ -877,7 +865,7 @@ fn prefix_display_length_abbreviates_dir_prefixed_non_utf8_filename_prefix() {
 }
 
 #[test]
-fn possible_completions_uses_query_and_visible_stats() {
+fn confirmed_nonfilename_matches_reserve_no_visible_stats_column() {
     let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"y".to_vec())]);
     let mut line = Editor::new(Config::default(), terminal, History::new());
     line.load_inputrc_str("set completion-query-items 1\nset visible-stats on")
@@ -892,7 +880,7 @@ fn possible_completions_uses_query_and_visible_stats() {
     };
     list_completions(&mut line, &response, || None);
     assert!(line.terminal.out.contains("Display all 2 possibilities?"));
-    assert!(line.terminal.out.contains("alpha "));
+    assert!(line.terminal.out.contains("alpha  beta\r\n"));
 }
 
 #[test]

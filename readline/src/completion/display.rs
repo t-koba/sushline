@@ -198,22 +198,15 @@ impl<'a> CompletionDisplayItems<'a> {
         }
     }
 
-    pub(crate) fn format(
-        &self,
-        display_width: usize,
-        horizontally: bool,
-        keep_trailing_padding: bool,
-    ) -> Vec<String> {
+    pub(crate) fn format(&self, display_width: usize, horizontally: bool) -> Vec<String> {
         let items = self.items;
-        if items.is_empty() {
-            return Vec::new();
-        }
         let item_width = self.longest_match_width + 2;
         let columns = completion_columns(items.len(), display_width, item_width);
         let rows = items.len().div_ceil(columns);
         let mut lines = Vec::with_capacity(rows);
         for row in 0..rows {
             let mut line = String::new();
+            let mut padding = 0;
             for col in 0..columns {
                 let idx = if horizontally {
                     row * columns + col
@@ -221,21 +214,15 @@ impl<'a> CompletionDisplayItems<'a> {
                     col * rows + row
                 };
                 let Some(item) = items.get(idx) else {
-                    continue;
+                    break;
                 };
+                // Only separate actual columns. Whitespace in the final
+                // label belongs to the candidate, not to the layout.
+                line.extend(std::iter::repeat_n(' ', padding));
                 line.push_str(item);
-                let padding = item_width.saturating_sub(self.widths[idx]);
-                if col + 1 < columns || keep_trailing_padding {
-                    line.extend(std::iter::repeat_n(' ', padding));
-                }
+                padding = item_width.saturating_sub(self.widths[idx]);
             }
-            if keep_trailing_padding {
-                lines.push(line);
-            } else {
-                let end = line.trim_end().len();
-                line.truncate(end);
-                lines.push(line);
-            }
+            lines.push(line);
         }
         lines
     }
@@ -579,11 +566,7 @@ where
         width: usize,
         move_below: bool,
     ) -> Result<(), ReadlineError> {
-        let lines = items.format(
-            width,
-            self.variable_is_on("print-completions-horizontally"),
-            false,
-        );
+        let lines = items.format(width, self.variable_is_on("print-completions-horizontally"));
         let rows = if self.flag(BoolVariable::PageCompletions) {
             self.completion_page_rows(state)
         } else {
@@ -877,13 +860,6 @@ where
                     if item_text(candidate.replacement_bytes()).starts_with(&prefix) {
                         *item = color_completion_prefix(item, visible, &color);
                     }
-                }
-            }
-        }
-        if self.variable_is_on("visible-stats") && !response.options.filenames {
-            for item in &mut items {
-                if !item.contains("\x1b[") {
-                    item.push(' ');
                 }
             }
         }

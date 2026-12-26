@@ -40,7 +40,8 @@
   until you reverse it again.
 - Dynamic completion skips entries removed by hooks before it reaches them.
   If a hook supplies a sort key containing NUL, completion sorts the whole
-  list by byte order.
+  list by byte order. Listings preserve trailing spaces in labels, and
+  `visible-stats` no longer widens columns for nonfilename matches.
 
 ## Long commands and large inputs
 

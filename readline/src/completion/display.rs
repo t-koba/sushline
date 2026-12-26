@@ -2,9 +2,7 @@ use crate::completion::{CompletionCandidate, CompletionDisplayContext, Completio
 use crate::hooks::Hooks;
 use crate::width::{measured_rows_for_output, visible_width};
 use history::HistoryBackend;
-use std::cmp::Ordering;
 use std::collections::HashSet;
-use std::ffi::CString;
 
 // Pure completion layout helpers.
 
@@ -64,45 +62,48 @@ fn completion_sort_key(candidate: &CompletionCandidate) -> &[u8] {
         .unwrap_or_else(|| candidate.replacement_bytes())
 }
 
-pub(crate) fn sort_completion_response(response: &mut CompletionResponse) {
-    if !response.options.nosort {
-        // Filename display strings may include marker suffixes; sort the matched paths.
-        let filename_completion = response.options.filenames;
-        response.candidates.sort_by(|a, b| {
-            let a = if filename_completion {
-                a.replacement_bytes()
-            } else {
-                completion_sort_key(a)
-            };
-            let b = if filename_completion {
-                b.replacement_bytes()
-            } else {
-                completion_sort_key(b)
-            };
-            compare_with_current_locale(a, b)
-        });
-    }
-}
-
-pub(crate) fn dedup_completion_response(response: &mut CompletionResponse) {
-    if response.options.preserve_duplicates {
+pub(crate) fn order_completion_response(response: &mut CompletionResponse) {
+    let rows = &mut response.candidates;
+    if rows.len() < 2 {
         return;
     }
-    let mut seen = HashSet::new();
-    response
-        .candidates
-        .retain(|candidate| seen.insert(candidate.replacement_bytes().to_vec()));
-}
-
-fn compare_with_current_locale(a: &[u8], b: &[u8]) -> Ordering {
-    let ordering = match (CString::new(a), CString::new(b)) {
-        (Ok(a), Ok(b)) => {
-            let result = unsafe { libc::strcoll(a.as_ptr(), b.as_ptr()) };
-            result.cmp(&0)
-        }
-        _ => return a.cmp(b),
-    };
-    ordering.then_with(|| a.cmp(b))
+    let options = &response.options;
+    if !options.nosort {
+        // Filename displays may include markers; sort the matched paths.
+        let key: fn(&CompletionCandidate) -> &[u8] = if options.filenames {
+            CompletionCandidate::replacement_bytes
+        } else {
+            completion_sort_key
+        };
+        // Mixing byte and locale comparisons within one sort can break
+        // transitivity. Choose one order for the whole response.
+        let collate = !rows.iter().any(|row| key(row).contains(&0));
+        let mut left = Vec::new();
+        let mut right = Vec::new();
+        rows.sort_by(|a, b| {
+            let (a, b) = (key(a), key(b));
+            if !collate {
+                return a.cmp(b);
+            }
+            for (buf, bytes) in [(&mut left, a), (&mut right, b)] {
+                buf.clear();
+                buf.extend_from_slice(bytes);
+                buf.push(0);
+            }
+            // SAFETY: both buffers are NUL-terminated and live through the call.
+            let result = unsafe { libc::strcoll(left.as_ptr().cast(), right.as_ptr().cast()) };
+            result.cmp(&0).then_with(|| a.cmp(b))
+        });
+    }
+    if options.preserve_duplicates {
+        return;
+    }
+    if options.filenames && !options.nosort {
+        rows.dedup_by(|a, b| a.replacement_bytes() == b.replacement_bytes());
+    } else {
+        let mut seen = HashSet::new();
+        rows.retain(|candidate| seen.insert(candidate.replacement_bytes().to_vec()));
+    }
 }
 
 pub(crate) fn merge_completion_options(
@@ -951,7 +952,7 @@ mod tests {
     }
 
     use super::{
-        completion_columns, dedup_completion_response, merge_completion_options,
+        completion_columns, merge_completion_options, order_completion_response,
         response_common_prefix_bytes,
     };
     use crate::completion::{CompletionCandidate, CompletionOptions, CompletionResponse};
@@ -1028,7 +1029,7 @@ mod tests {
             options,
             ..CompletionResponse::default()
         };
-        dedup_completion_response(&mut response);
+        order_completion_response(&mut response);
         assert_eq!(response.candidates.len(), 2);
     }
 

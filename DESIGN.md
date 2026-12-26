@@ -796,7 +796,8 @@ The embedder supplies:
   caller holding a prompt the shell would expand can hand it over as it is written.
 - Initializing process locale state when locale-sensitive completion ordering
   is wanted. Completion sorting delegates ordering to libc `strcoll`, so the
-  candidates are ordered by the process locale whichever path matches them;
+  candidates are ordered by the process locale whichever path matches them.
+  If a sort key contains a NUL, the entire list uses byte order instead.
   `completion-ignore-case` matches filename candidates by whole scalars
   through the locale the editor owns from the environment when that locale is
   UTF-8, and otherwise falls back to a byte-wise mapping - libc `tolower` on

@@ -438,8 +438,7 @@ where
         else {
             return Ok(None);
         };
-        sort_completion_response(&mut response);
-        dedup_completion_response(&mut response);
+        order_completion_response(&mut response);
         let had_candidates = !response.candidates.is_empty();
         let ((), edited) = self.completion_hook(state, hooks, |hooks, editor| {
             hooks.prune_completion_candidates(&context, &mut response.candidates, editor)

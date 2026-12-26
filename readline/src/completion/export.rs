@@ -1,6 +1,4 @@
-use crate::completion::display::{
-    dedup_completion_response, response_common_prefix_bytes, sort_completion_response,
-};
+use crate::completion::display::{order_completion_response, response_common_prefix_bytes};
 use crate::completion::filename::{
     FilenameMetadata, FilenameOptions, escape_filename_control_bytes,
     filename_directory_completion, filename_visible_stats_marker,
@@ -49,8 +47,7 @@ where
         });
         // Owned metadata moves with each row through sorting and
         // deduplication; compute the prefix before that reordering.
-        sort_completion_response(&mut response);
-        dedup_completion_response(&mut response);
+        order_completion_response(&mut response);
         let before_prune: Vec<Vec<u8>> = response
             .candidates
             .iter()

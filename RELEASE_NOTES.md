@@ -7,3 +7,8 @@
 - On Unix, history appends respect the process umask when creating a file
   and leave existing file permissions unchanged. Full writes and truncations
   set permissions directly on the temporary file they created.
+
+## Completion
+
+- Sorting large match lists reuses temporary storage. If a hook supplies a
+  sort key containing a NUL byte, the whole list now uses byte order.

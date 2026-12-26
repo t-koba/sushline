@@ -18,7 +18,8 @@
   the rest of the draft just once, even with a large numeric argument.
   In vi mode, `3.` after `P` now inserts three intact copies, even for
   multi-character text. Undoing a put restores the cursor at the insertion
-  site even when identical text follows it.
+  site even when identical text follows it. Undoing a character deletion
+  likewise returns the cursor to the end of the restored text in both modes.
   Shell word commands no longer copy the draft for each step or keep
   calling `shell_word_spans` when a motion or kill cannot advance.
 - Repeating Meta-. past a missing numbered argument preserves the rest of

@@ -54,20 +54,25 @@ impl EditorState {
         (deleted, complete)
     }
 
-    pub(crate) fn delete_forward_unit(&mut self, bytewise: bool) -> Option<Vec<u8>> {
-        if bytewise {
-            self.buffer.delete_byte()
-        } else {
-            self.buffer.delete_char_bytes()
-        }
+    /// Standalone deletions record the span before any vi cursor backoff.
+    /// Compound changes such as vi substitute use delete_units directly.
+    pub(crate) fn delete_unit(&mut self, forward: bool, bytewise: bool) -> bool {
+        self.commit_pending_undo();
+        let (deleted, complete) = self.delete_units(1, forward, bytewise);
+        self.record_deletion(deleted);
+        complete
     }
 
-    pub(crate) fn delete_backward_unit(&mut self, bytewise: bool) -> Option<Vec<u8>> {
-        if bytewise {
-            self.buffer.backward_delete_byte()
-        } else {
-            self.buffer.backward_delete_char_bytes()
-        }
+    pub(crate) fn kill_units(
+        &mut self,
+        count: u32,
+        forward: bool,
+        bytewise: bool,
+    ) -> (Vec<u8>, bool) {
+        self.commit_pending_undo();
+        let (deleted, complete) = self.delete_units(count, forward, bytewise);
+        self.record_deletion(deleted.clone());
+        (deleted, complete)
     }
 
     /// Replace the unit before point with a space, leaving point on the space.

@@ -239,6 +239,17 @@ impl EditorState {
         });
     }
 
+    pub(super) fn record_deletion(&mut self, deleted: Vec<u8>) {
+        if !deleted.is_empty() {
+            self.undo.undo_stack.push(UndoRecord {
+                start: self.buffer.point(),
+                deleted,
+                inserted: Vec::new(),
+                undo_point: None,
+            });
+        }
+    }
+
     /// Record the actual insertion rather than diffing the line: equal
     /// trailing bytes would move the undo cursor beyond the put.
     pub(super) fn record_vi_put(

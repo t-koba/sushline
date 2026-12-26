@@ -612,9 +612,8 @@ where
             }
             "vi-delete" => {
                 let bytewise = self.char_motion_is_bytewise();
-                state.record_undo();
                 let count = repeat_count(state.take_numeric_arg());
-                let (deleted, _) = state.delete_units(count, true, bytewise);
+                let (deleted, _) = state.kill_units(count, true, bytewise);
                 if deleted.is_empty() {
                     self.ding()?;
                 } else {
@@ -728,9 +727,9 @@ where
         match command {
             "vi-overstrike-delete" | "vi-rubout" => {
                 let bytewise = self.char_motion_is_bytewise();
-                state.record_undo();
                 let count = state.take_numeric_arg().unwrap_or(1);
                 if count == 1 && state.overwrite_tracking {
+                    state.record_undo();
                     if !state.undo_overwrite_step() {
                         self.ding()?;
                     }
@@ -739,7 +738,7 @@ where
                     state.after_non_kill_command();
                     return Ok(EditorOutcome::Continue);
                 }
-                let (deleted, complete) = state.delete_units(count.max(0) as u32, false, bytewise);
+                let (deleted, complete) = state.kill_units(count.max(0) as u32, false, bytewise);
                 // In byte-oriented mode only an empty deletion rings.
                 if (bytewise && deleted.is_empty()) || (!bytewise && (count < 0 || !complete)) {
                     self.ding()?;

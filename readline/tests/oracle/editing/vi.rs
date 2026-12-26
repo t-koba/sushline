@@ -3421,9 +3421,10 @@ fn bash_and_sushline_vi_undo_after_cancelled_redo_survives_reads() {
 }
 
 #[test]
-fn bash_and_sushline_vi_undo_leaves_point_on_last_character() {
+fn bash_and_sushline_vi_undo_restores_point_and_backs_off_at_end() {
     let inputrc = "set editing-mode vi";
     let cases = [
+        ("delete_before_equal_text", "aaaaZ\x1b0xuiX\r", "aXaaaZ"),
         ("delete_at_end_then_insert", "abcdef\x1bxuiX\r", "abcdeXf"),
         ("delete_at_end_then_delete", "abcdef\x1bxux\r", "abcde"),
         (

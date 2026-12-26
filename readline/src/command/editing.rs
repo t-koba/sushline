@@ -47,40 +47,42 @@ where
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
         match command {
-            EditCommand::BackwardDeleteChar => {
-                state.record_undo();
-                if let Some(arg) = state.take_numeric_arg() {
-                    if arg == 0 {
-                        if state.buffer.point() == 0 {
-                            self.ding()?;
-                        }
-                        state.after_non_kill_command();
-                    } else {
-                        self.delete_chars_with_numeric_argument(state, arg, false)?;
-                    }
-                } else if state.overwrite_tracking {
-                    if !state.undo_overwrite_step() {
-                        self.ding()?;
-                    }
-                    state.after_non_kill_command();
-                } else {
-                    let bytewise = self.char_motion_is_bytewise();
-                    let changed = if state.overwrite_mode {
-                        if state.buffer.point() == state.buffer.len_bytes()
-                            && !state.buffer.is_empty()
-                        {
-                            state.delete_backward_unit(bytewise).is_some()
-                        } else {
-                            state.replace_previous_unit_with_space(bytewise)
-                        }
-                    } else {
-                        state.delete_backward_unit(bytewise).is_some()
-                    };
-                    if !changed {
-                        self.ding()?;
-                    }
-                    state.after_non_kill_command();
+            EditCommand::BackwardDeleteChar | EditCommand::DeleteChar => {
+                let forward = command == EditCommand::DeleteChar;
+                if forward
+                    && state.buffer.is_empty()
+                    && state.numeric_arg.is_none()
+                    && self.is_eof_key(key)
+                {
+                    return Ok(EditorOutcome::Eof);
                 }
+                let bytewise = self.char_motion_is_bytewise();
+                let changed = if let Some(arg) = state.take_numeric_arg() {
+                    if arg != 0 {
+                        self.delete_chars_with_numeric_argument(state, arg, forward)?;
+                        return Ok(EditorOutcome::Continue);
+                    }
+                    if forward {
+                        state.buffer.point() < state.buffer.len_bytes()
+                    } else {
+                        state.buffer.point() > 0
+                    }
+                } else if !forward && state.overwrite_tracking {
+                    state.record_undo();
+                    state.undo_overwrite_step()
+                } else if !forward
+                    && state.overwrite_mode
+                    && state.buffer.point() < state.buffer.len_bytes()
+                {
+                    state.record_undo();
+                    state.replace_previous_unit_with_space(bytewise)
+                } else {
+                    state.delete_unit(forward, bytewise)
+                };
+                if !changed {
+                    self.ding()?;
+                }
+                state.after_non_kill_command();
                 Ok(EditorOutcome::Continue)
             }
             EditCommand::CapitalizeWord => {
@@ -97,29 +99,6 @@ where
                     },
                 );
                 state.after_non_kill_command();
-                Ok(EditorOutcome::Continue)
-            }
-            EditCommand::DeleteChar => {
-                if state.buffer.is_empty() && state.numeric_arg.is_none() && self.is_eof_key(key) {
-                    return Ok(EditorOutcome::Eof);
-                }
-                state.record_undo();
-                if let Some(arg) = state.take_numeric_arg() {
-                    if arg == 0 {
-                        if state.buffer.point() >= state.buffer.len_bytes() {
-                            self.ding()?;
-                        }
-                        state.after_non_kill_command();
-                    } else {
-                        self.delete_chars_with_numeric_argument(state, arg, true)?;
-                    }
-                } else {
-                    let bytewise = self.char_motion_is_bytewise();
-                    if state.delete_forward_unit(bytewise).is_none() {
-                        self.ding()?;
-                    }
-                    state.after_non_kill_command();
-                }
                 Ok(EditorOutcome::Continue)
             }
             EditCommand::DeleteHorizontalSpace => {
@@ -384,7 +363,7 @@ where
     ) -> Result<(), ReadlineError> {
         let forward = (arg >= 0) == nonnegative_is_forward;
         let bytewise = self.char_motion_is_bytewise();
-        let (killed, _) = state.delete_units(arg.unsigned_abs(), forward, bytewise);
+        let (killed, _) = state.kill_units(arg.unsigned_abs(), forward, bytewise);
         if killed.is_empty() {
             self.ding()?;
         }
@@ -419,9 +398,10 @@ where
                 state.paste.bracketed_paste_start = Some(state.buffer.point());
                 state.paste.bracketed_paste_pending.clear();
             }
-            "delete-char-or-list" => {
-                let mut counted_kill = false;
-                if state.buffer.point() >= state.buffer.len_bytes() {
+            "delete-char-or-list" | "forward-backward-delete-char" => {
+                let at_end = state.buffer.point() >= state.buffer.len_bytes();
+                let list = command == "delete-char-or-list";
+                if at_end && list {
                     self.complete(
                         state,
                         key,
@@ -429,52 +409,18 @@ where
                         false,
                         hooks,
                     )?;
-                } else {
-                    state.record_undo();
-                    if let Some(arg) = state.take_numeric_arg() {
-                        if arg != 0 {
-                            self.delete_chars_with_numeric_argument(state, arg, true)?;
-                            counted_kill = true;
-                        }
-                    } else {
-                        let _ = state.delete_forward_unit(self.char_motion_is_bytewise());
-                    }
-                }
-                if !counted_kill {
-                    state.after_non_kill_command();
-                }
-            }
-            "forward-backward-delete-char" => {
-                state.record_undo();
-                let numeric_arg = state.take_numeric_arg();
-                let arg = numeric_arg.unwrap_or(1);
-                let at_end = state.buffer.point() >= state.buffer.len_bytes();
-                // Normal counts delete forward except at EOL; negative counts reverse it.
-                let forward = if arg < 0 { at_end } else { !at_end };
-                let mut counted_kill = false;
-                if let Some(arg) = numeric_arg {
-                    let can_delete = if forward {
-                        state.buffer.point() < state.buffer.len_bytes()
-                    } else {
-                        state.buffer.point() > 0
-                    };
-                    if arg != 0 && can_delete {
-                        // Using byte deletion preserves this command's measured
-                        // overwrite-mode behavior while saving counted text for yank.
+                } else if let Some(arg) = state.take_numeric_arg() {
+                    // Only forward-backward-delete-char silently ignores
+                    // a reversed count that cannot move at the boundary.
+                    let blocked = arg < 0 && (at_end || state.buffer.point() == 0);
+                    if arg != 0 && (list || !blocked) && !state.buffer.is_empty() {
                         self.delete_chars_with_numeric_argument(state, arg, !at_end)?;
-                        counted_kill = true;
+                        return Ok(EditorOutcome::Continue);
                     }
                 } else {
-                    let bytewise = self.char_motion_is_bytewise();
-                    let _ = if forward {
-                        state.delete_forward_unit(bytewise)
-                    } else {
-                        state.delete_backward_unit(bytewise)
-                    };
+                    state.delete_unit(!at_end, self.char_motion_is_bytewise());
                 }
-                if !counted_kill {
-                    state.after_non_kill_command();
-                }
+                state.after_non_kill_command();
             }
             "insert-comment" => {
                 state.record_undo();

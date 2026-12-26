@@ -254,17 +254,8 @@ impl History {
         to: Option<usize>,
         options: HistoryReadOptions,
     ) -> io::Result<Self> {
-        let mut file = fs::File::open(path)?;
-        let leading = probe_leading_timestamped(
-            &mut file,
-            options.write_timestamps,
-            options.timestamp_marker,
-        )?;
-        let ml_after = i64::from(options.write_timestamps && leading);
         let mut history = Self::new();
-        let (records, _) = read_history_range_records(file, from, to, options)?;
-        history.import_records(records, None);
-        history.multiline_entries = ml_after;
+        history.load_file_range_with_options(path, from, to, None, options)?;
         Ok(history)
     }
 
@@ -436,8 +427,7 @@ impl History {
         to: Option<usize>,
         max_entries: Option<usize>,
     ) -> io::Result<()> {
-        let file = fs::File::open(path)?;
-        self.load_range_blocks_default(file, from, to, max_entries)
+        self.load_range(fs::File::open(path)?, from, to, max_entries, None)
     }
 
     /// Load file range with a multiline policy.
@@ -488,7 +478,23 @@ impl History {
         max_entries: Option<usize>,
         options: HistoryReadOptions,
     ) -> io::Result<()> {
-        let mut file = fs::File::open(path)?;
+        self.load_range(fs::File::open(path)?, from, to, max_entries, Some(options))
+    }
+
+    fn load_range(
+        &mut self,
+        mut file: fs::File,
+        from: usize,
+        to: Option<usize>,
+        max_entries: Option<usize>,
+        explicit: Option<HistoryReadOptions>,
+    ) -> io::Result<()> {
+        let mut options = explicit.unwrap_or_else(|| HistoryReadOptions {
+            timestamp_marker: self.effective_read_marker(),
+            write_timestamps: self.write_timestamps,
+            ..HistoryReadOptions::default()
+        });
+        // Even a suffix can switch the default grouping based on file line one.
         let leading = probe_leading_timestamped(
             &mut file,
             options.write_timestamps,
@@ -501,64 +507,36 @@ impl History {
         let limit = to
             .filter(|to| gnu_edge || *to >= from)
             .map(|_| from.saturating_add(count));
-        if options.multiline != HistoryMultiline::Joined {
-            if let Some(effective) = effective_retained_limit(max_entries, self.max_entries) {
-                let (retained, total, _) = read_history_range_per_line_stream(
-                    file,
-                    from,
-                    count,
-                    limit,
-                    Some(effective),
-                    options.nul_policy,
-                    options.timestamp_marker,
-                    gnu_edge,
+        if explicit.is_none() && ml_after != 0 {
+            options.multiline = HistoryMultiline::Joined;
+        }
+        let retain = effective_retained_limit(max_entries, self.max_entries);
+        match options.multiline {
+            HistoryMultiline::Joined => {
+                let (records, total, first_unmarked) = read_history_range_joined_stream(
+                    file, from, count, limit, retain, options, gnu_edge,
                 )?;
-                let initial_len = self.entries.len();
-                self.account_omitted_import(initial_len, total, retained.len(), max_entries);
-                self.import_records(retained, max_entries);
-                self.multiline_entries = ml_after;
-                return Ok(());
+                if let Some(cap) = retain {
+                    self.import_joined_suffix(records, total, first_unmarked, cap, max_entries);
+                } else {
+                    self.import_joined_records(records, first_unmarked, max_entries);
+                }
             }
-            let (records, _, _) = read_history_range_per_line_stream(
-                file,
-                from,
-                count,
-                limit,
-                None,
-                options.nul_policy,
-                options.timestamp_marker,
-                gnu_edge,
-            )?;
-            self.import_records(records, max_entries);
-            self.multiline_entries = ml_after;
-            return Ok(());
+            HistoryMultiline::PerLine => {
+                let (records, total) = read_history_range_per_line_stream(
+                    file, from, limit, retain, options, gnu_edge,
+                )?;
+                if total > records.len() {
+                    self.account_omitted_import(
+                        self.entries.len(),
+                        total,
+                        records.len(),
+                        max_entries,
+                    );
+                }
+                self.import_records(records, max_entries);
+            }
         }
-        if let Some(effective) = effective_retained_limit(max_entries, self.max_entries) {
-            let (retained, total, _, first_unmarked) = read_history_range_joined_stream(
-                file,
-                from,
-                count,
-                limit,
-                Some(effective),
-                options.nul_policy,
-                options.timestamp_marker,
-                gnu_edge,
-            )?;
-            self.import_joined_suffix(retained, total, first_unmarked, effective, max_entries);
-            self.multiline_entries = ml_after;
-            return Ok(());
-        }
-        let (records, _, _, leading_unmarked) = read_history_range_joined_stream(
-            file,
-            from,
-            count,
-            limit,
-            None,
-            options.nul_policy,
-            options.timestamp_marker,
-            gnu_edge,
-        )?;
-        self.import_joined_records(records, leading_unmarked, max_entries);
         self.multiline_entries = ml_after;
         Ok(())
     }
@@ -769,135 +747,6 @@ impl History {
         let _ = self.import_per_line_file(file, HistoryNulPolicy::Preserve, marker)?;
         self.multiline_entries = ml_after;
         Ok(())
-    }
-
-    fn load_range_blocks_default(
-        &mut self,
-        file: fs::File,
-        from: usize,
-        to: Option<usize>,
-        max_entries: Option<usize>,
-    ) -> io::Result<()> {
-        let range_policy = HistoryRangePolicy::GnuReadline83;
-        let gnu_edge =
-            range_policy == HistoryRangePolicy::GnuReadline83 && to.is_some_and(|to| to <= from);
-        let count = if gnu_edge { 1 } else { range_count(from, to) };
-        let limit = to
-            .filter(|to| gnu_edge || *to >= from)
-            .map(|_| from.saturating_add(count));
-        let marker = self.effective_read_marker();
-        let mut file = file;
-        // Range-from>0 still peeks at file line 1 when timestamps can flip.
-        let leading = probe_leading_timestamped(&mut file, self.write_timestamps, marker)?;
-        let ml_after = self.transitioned_counter(self.write_timestamps, leading);
-        let multiline = if ml_after != 0 {
-            HistoryMultiline::Joined
-        } else {
-            HistoryMultiline::PerLine
-        };
-        // Stream the selected entries through the same bounded
-        // retention/accounting as full imports: only the effective-limit
-        // suffix is held, the omitted prefix restored via omit accounting.
-        if let Some(effective) = effective_retained_limit(max_entries, self.max_entries) {
-            if multiline == HistoryMultiline::Joined {
-                let (retained, total, _, first_unmarked) = read_history_range_joined_stream(
-                    file,
-                    from,
-                    count,
-                    limit,
-                    Some(effective),
-                    HistoryNulPolicy::Preserve,
-                    marker,
-                    gnu_edge,
-                )?;
-                self.import_joined_suffix(retained, total, first_unmarked, effective, max_entries);
-                self.multiline_entries = ml_after;
-                return Ok(());
-            }
-            let (retained, total, _) = read_history_range_per_line_stream(
-                file,
-                from,
-                count,
-                limit,
-                Some(effective),
-                HistoryNulPolicy::Preserve,
-                marker,
-                gnu_edge,
-            )?;
-            let initial_len = self.entries.len();
-            self.account_omitted_import(initial_len, total, retained.len(), max_entries);
-            self.import_records(retained, max_entries);
-            self.multiline_entries = ml_after;
-            return Ok(());
-        }
-        if multiline == HistoryMultiline::Joined {
-            let (records, _, _, leading_unmarked) = read_history_range_joined_stream(
-                file,
-                from,
-                count,
-                limit,
-                None,
-                HistoryNulPolicy::Preserve,
-                marker,
-                gnu_edge,
-            )?;
-            self.import_joined_records(records, leading_unmarked, max_entries);
-        } else {
-            let (records, _, _) = read_history_range_per_line_stream(
-                file,
-                from,
-                count,
-                limit,
-                None,
-                HistoryNulPolicy::Preserve,
-                marker,
-                gnu_edge,
-            )?;
-            self.import_records(records, max_entries);
-        }
-        self.multiline_entries = ml_after;
-        Ok(())
-    }
-}
-
-fn read_history_range_records(
-    file: fs::File,
-    from: usize,
-    to: Option<usize>,
-    options: HistoryReadOptions,
-) -> io::Result<(Vec<HistoryFileRecord>, bool)> {
-    let gnu_edge = options.range_policy == HistoryRangePolicy::GnuReadline83
-        && to.is_some_and(|to| to <= from);
-    let count = if gnu_edge { 1 } else { range_count(from, to) };
-    let limit = to
-        .filter(|to| gnu_edge || *to >= from)
-        .map(|_| from.saturating_add(count));
-    // Stream without materializing blocks; unbounded retention holds the
-    // selected entries once for the fresh-read callers.
-    if options.multiline == HistoryMultiline::Joined {
-        let (records, _, saw, _) = read_history_range_joined_stream(
-            file,
-            from,
-            count,
-            limit,
-            None,
-            options.nul_policy,
-            options.timestamp_marker,
-            gnu_edge,
-        )?;
-        Ok((records, saw))
-    } else {
-        let (records, _, saw) = read_history_range_per_line_stream(
-            file,
-            from,
-            count,
-            limit,
-            None,
-            options.nul_policy,
-            options.timestamp_marker,
-            gnu_edge,
-        )?;
-        Ok((records, saw))
     }
 }
 
@@ -1305,89 +1154,66 @@ pub(super) fn read_history_joined(
 
 /// Stream a PerLine range without materializing physical blocks.
 ///
-/// `from`/`count`/`range_end` carry the requested physical command-line
+/// `from`/`range_end` carry the requested physical command-line
 /// bounds (`range_end` is `from + count` when bounded, `None` for an explicit
 /// suffix); `stop_at_start` is the GNU edge
 /// stop. `retain` is the effective retained limit (`Some` for capped suffix
 /// retention, `None` for unbounded). Only the retained suffix plus one scan
 /// line is held; `total` counts all selected entries for omit accounting.
-#[allow(clippy::too_many_arguments)]
 fn read_history_range_per_line_stream(
     file: fs::File,
     from: usize,
-    _count: usize,
     range_end: Option<usize>,
     retain: Option<usize>,
-    nul_policy: HistoryNulPolicy,
-    timestamp_marker: Option<u8>,
+    options: HistoryReadOptions,
     stop_at_start: bool,
-) -> io::Result<(Vec<HistoryFileRecord>, usize, bool)> {
+) -> io::Result<(Vec<HistoryFileRecord>, usize)> {
     let mut suffix: VecDeque<HistoryFileRecord> = VecDeque::new();
     let mut unbounded: Vec<HistoryFileRecord> = Vec::new();
     let mut total = 0usize;
     let mut commands = 0usize;
     let mut current_timestamp: Option<Vec<u8>> = None;
-    let mut carrier_skipped = false;
-    let mut carrier_done = false;
-    let saw_timestamped =
-        scan_history_lines(file, nul_policy, timestamp_marker, |line| match line {
+    scan_history_lines(
+        file,
+        options.nul_policy,
+        options.timestamp_marker,
+        |line| match line {
             HistoryLine::Timestamp(timestamp) => {
                 if stop_at_start && commands == from {
                     return false;
                 }
                 current_timestamp = Some(timestamp);
-                carrier_skipped = false;
-                carrier_done = false;
                 true
             }
             HistoryLine::Command(line) => {
-                if commands < from {
-                    if current_timestamp.is_some() && !line.is_empty() {
-                        carrier_skipped = true;
-                    }
-                    commands = commands.saturating_add(1);
-                    return true;
-                }
                 if range_end.is_some_and(|end| commands >= end) {
                     return false;
                 }
-                if line.is_empty() {
-                    commands = commands.saturating_add(1);
-                    if range_end.is_some_and(|end| commands >= end) {
-                        return false;
-                    }
-                    return true;
-                }
-                let attached = if current_timestamp.is_some() && !carrier_skipped && !carrier_done {
-                    current_timestamp.clone()
-                } else {
-                    None
-                };
-                if current_timestamp.is_some() && !carrier_skipped && !carrier_done {
-                    carrier_done = true;
-                }
-                if let Some(limit) = retain {
-                    if limit == 0 {
+                if !line.is_empty() {
+                    // Only the first nonblank command carries the timestamp,
+                    // including when that command precedes the selected range.
+                    let attached = current_timestamp.take();
+                    if commands >= from {
                         total = total.saturating_add(1);
-                    } else {
-                        total = total.saturating_add(1);
-                        retain_history_suffix(&mut suffix, line, attached, limit);
+                        if let Some(limit) = retain {
+                            retain_history_suffix(&mut suffix, line, attached, limit);
+                        } else {
+                            unbounded.push((std::mem::take(line), attached));
+                        }
                     }
-                } else {
-                    total = total.saturating_add(1);
-                    unbounded.push((std::mem::take(line), attached));
                 }
                 commands = commands.saturating_add(1);
                 !range_end.is_some_and(|end| commands >= end)
             }
-        })?;
+        },
+    )?;
     let mut records: Vec<HistoryFileRecord> = if retain.is_some() {
         suffix.into_iter().collect()
     } else {
         unbounded
     };
-    fill_missing_timestamps(&mut records, timestamp_marker);
-    Ok((records, total, saw_timestamped))
+    fill_missing_timestamps(&mut records, options.timestamp_marker);
+    Ok((records, total))
 }
 
 /// Flush one Joined range block into the retained suffix or unbounded output.
@@ -1474,17 +1300,15 @@ fn flush_range_joined_block(
 /// whether the first grouped entry overall came from the undelimited leading
 /// block (for continuation-merge accounting). Only the retained suffix plus
 /// one in-progress joined block is held.
-#[allow(clippy::too_many_arguments)]
 fn read_history_range_joined_stream(
     file: fs::File,
     from: usize,
     count: usize,
     range_end: Option<usize>,
     retain: Option<usize>,
-    nul_policy: HistoryNulPolicy,
-    timestamp_marker: Option<u8>,
+    options: HistoryReadOptions,
     stop_at_start: bool,
-) -> io::Result<(Vec<HistoryFileRecord>, usize, bool, bool)> {
+) -> io::Result<(Vec<HistoryFileRecord>, usize, bool)> {
     let mut suffix: VecDeque<HistoryFileRecord> = VecDeque::new();
     let mut unbounded: Vec<HistoryFileRecord> = Vec::new();
     let mut total = 0usize;
@@ -1496,8 +1320,11 @@ fn read_history_range_joined_stream(
     let mut cur_started = false;
     let mut cur_pending = 0usize;
     let mut cur_in_range = 0usize;
-    let saw_timestamped =
-        scan_history_lines(file, nul_policy, timestamp_marker, |line| match line {
+    scan_history_lines(
+        file,
+        options.nul_policy,
+        options.timestamp_marker,
+        |line| match line {
             HistoryLine::Timestamp(timestamp) => {
                 flush_range_joined_block(
                     &cur_timestamp,
@@ -1565,7 +1392,8 @@ fn read_history_range_joined_stream(
                 commands = commands.saturating_add(1);
                 !range_end.is_some_and(|end| commands >= end)
             }
-        })?;
+        },
+    )?;
     flush_range_joined_block(
         &cur_timestamp,
         cur_skipped,
@@ -1584,6 +1412,6 @@ fn read_history_range_joined_stream(
     } else {
         unbounded
     };
-    fill_missing_timestamps(&mut records, timestamp_marker);
-    Ok((records, total, saw_timestamped, first_unmarked))
+    fill_missing_timestamps(&mut records, options.timestamp_marker);
+    Ok((records, total, first_unmarked))
 }

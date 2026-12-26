@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::ops::Range;
 
 use crate::state::EditorState;
@@ -178,27 +179,37 @@ pub(crate) fn completion_quote_state(raw: &[u8]) -> (Option<char>, bool) {
 
 // Only built-in filename lookup opts into native separators. Application
 // requests retain the generic shell-dequoted word on every platform.
-pub(super) fn filename_completion_context(
-    context: &crate::completion::CompletionContext,
+pub(super) fn filename_completion_context<'a>(
+    context: &'a crate::completion::CompletionContext,
     segment: Option<&FilenameSegment>,
-    _edit: &CompletionEdit,
-) -> crate::completion::CompletionContext {
-    let mut context = context.clone();
+    edit: &CompletionEdit,
+) -> Cow<'a, crate::completion::CompletionContext> {
     #[cfg(not(windows))]
-    if let Some(segment) = segment {
-        context.word_start = segment.raw_start;
-        context.word = segment.word_bytes.clone();
-    }
+    let (start, word): (_, Cow<'_, [u8]>) = match segment {
+        Some(segment) => (segment.raw_start, Cow::Borrowed(&segment.word_bytes)),
+        None => (edit.start, Cow::Borrowed(&edit.word_bytes)),
+    };
     #[cfg(windows)]
-    {
+    let (start, word) = {
         let prefix = segment.map_or_else(
-            || _edit.filename_prefix.clone(),
+            || edit.filename_prefix.clone(),
             |segment| segment.raw_start..segment.raw_start,
         );
-        context.word_start = prefix.start;
-        context.word = dequote_completion_prefix(&context.line, prefix, context.word_end, true).0;
+        (
+            prefix.start,
+            Cow::<'_, [u8]>::Owned(
+                dequote_completion_prefix(&context.line, prefix, context.word_end, true).0,
+            ),
+        )
+    };
+    if start == context.word_start && word.as_ref() == context.word {
+        return Cow::Borrowed(context);
     }
-    context
+    Cow::Owned(crate::completion::CompletionContext {
+        word_start: start,
+        word: word.into_owned(),
+        ..context.clone()
+    })
 }
 
 // Use the same unquoted escape policy for native bounds and dequoting: a

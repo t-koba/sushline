@@ -287,7 +287,7 @@ pub(crate) fn glob_enumerate(word: &[u8], utf8_locale: bool) -> Option<Completio
         return None;
     }
     let (dir_bytes, pattern, display_dir) = split_word_path_bytes(word);
-    let Some(dir) = path_from_bytes(&dir_bytes) else {
+    let Some(dir) = path_from_bytes(dir_bytes) else {
         return Some(filenames_response(Vec::new()));
     };
     let mut candidates = Vec::new();
@@ -303,7 +303,7 @@ pub(crate) fn glob_enumerate(word: &[u8], utf8_locale: bool) -> Option<Completio
             if !glob_match_filename_bytes(pattern, &name_bytes, utf8_locale) {
                 continue;
             }
-            let replacement = join_display_dir(&display_dir, &name_bytes);
+            let replacement = join_display_dir(display_dir, &name_bytes);
             candidates.push(CompletionCandidate::plain(replacement));
         }
     }

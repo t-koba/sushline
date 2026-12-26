@@ -458,12 +458,6 @@ where
                 readline: self.readline_completion,
             },
         };
-        // Preserve the editor's filename scope and spelling independently of
-        // both application word substitutions.
-        let segment = edit.reopened_filename_segment();
-        let filename_context =
-            filename_completion_context(&request.context, segment.as_ref(), edit);
-        let filename_scope_matches = filename_context == request.context;
         let (dequoted_word, edited) = self.completion_hook(state, hooks, |hooks, editor| {
             hooks.dequote_completion_word(
                 &request.context,
@@ -486,11 +480,15 @@ where
         if let Some(word) = rewrite {
             request.context.word = word;
         }
-        let mut filename_scope = FilenameLookupScope::new(
-            &filename_context,
-            filename_scope_matches,
-            dequoted_word.as_deref(),
-        );
+        // Only the application word can change in the two hooks above.
+        // Compare filename scope with the original word, not its rewrite.
+        let segment = edit.reopened_filename_segment();
+        let filename_context =
+            filename_completion_context(&request.context, segment.as_ref(), edit);
+        let same_scope =
+            filename_context.word_start == edit.start && filename_context.word == edit.word_bytes;
+        let mut filename_scope =
+            FilenameLookupScope::new(&filename_context, same_scope, dequoted_word.as_deref());
         let Some((mut response, builtin_filenames)) = self.resolve_completion_response(
             state,
             &request,
@@ -564,19 +562,14 @@ where
         };
         let filename_options = self.filename_options();
         let directories_only = matches!(pass, FilenamePass::Directories | FilenamePass::Supplement);
-        let lookup_word = rewrite.as_deref().unwrap_or(word).to_vec();
-        let display_word = context
-            .map_or(word, |source| source.word.as_slice())
-            .to_vec();
-        let context_owned = context.cloned();
         // Each filename rewrite runs in its own hook batch (see
         // `match_filenames_batched`) so a queued no-op undo keeps the
         // remaining rewrites and entries instead of truncating to empty.
         self.match_filenames_batched(
             state,
-            &lookup_word,
-            &display_word,
-            context_owned.as_ref(),
+            rewrite.as_deref().unwrap_or(word),
+            context.map_or(word, |source| source.word.as_slice()),
+            context,
             &filename_options,
             hooks,
             directories_only,

@@ -346,16 +346,12 @@ where
             return Ok(Some(filenames_response(Vec::new())));
         }
         let rewritten_lookup = word != display_word_source;
-        let lookup_word = expand_filename_lookup_word(word, opts, tilde_context);
+        let lookup_word = expand_filename_lookup_word(word, tilde_context);
         let display_word = if opts.expand_tilde || tilde_context == LeadingTildeContext::Quoted {
             if !rewritten_lookup {
-                Cow::Borrowed(lookup_word.as_slice())
+                Cow::Borrowed(lookup_word.as_ref())
             } else {
-                Cow::Owned(expand_filename_lookup_word(
-                    display_word_source,
-                    opts,
-                    tilde_context,
-                ))
+                expand_filename_lookup_word(display_word_source, tilde_context)
             }
         } else {
             Cow::Borrowed(display_word_source)
@@ -364,23 +360,23 @@ where
         let (_, _, display_dir) = split_word_path_bytes(display_word.as_ref());
         let (rewritten_directory, directory_edited) =
             self.completion_hook(state, hooks, |hooks, editor| {
-                hooks.rewrite_filename_directory(&dir_bytes, editor)
+                hooks.rewrite_filename_directory(dir_bytes, editor)
             })?;
         if directory_edited {
             return Ok(None);
         }
-        let lookup_directory = rewritten_directory.as_deref().unwrap_or(&dir_bytes);
+        let lookup_directory = rewritten_directory.as_deref().unwrap_or(dir_bytes);
         let Some(dir) = path_from_bytes(lookup_directory) else {
             return Ok(Some(filenames_response(Vec::new())));
         };
         let (rewritten_display, display_edited) =
             self.completion_hook(state, hooks, |hooks, editor| {
-                hooks.rewrite_filename_display_directory(&display_dir, editor)
+                hooks.rewrite_filename_display_directory(display_dir, editor)
             })?;
         if display_edited {
             return Ok(None);
         }
-        let output_dir = rewritten_display.as_deref().unwrap_or(&display_dir);
+        let output_dir = rewritten_display.as_deref().unwrap_or(display_dir);
         let has_display_dir = !display_dir.is_empty() || !output_dir.is_empty();
         let preserve_metadata =
             rewritten_lookup || lookup_directory != dir_bytes || output_dir != display_dir;
@@ -481,31 +477,22 @@ where
     }
 }
 
-fn expand_filename_lookup_word(
-    word: &[u8],
-    opts: &FilenameOptions,
-    tilde_context: LeadingTildeContext,
-) -> Vec<u8> {
-    let expands_leading_tilde =
-        word.starts_with(b"~/") && !matches!(tilde_context, LeadingTildeContext::Escaped);
+fn expand_filename_lookup_word(word: &[u8], tilde_context: LeadingTildeContext) -> Cow<'_, [u8]> {
     // Bash leaves slashless tilde words alone during filename completion.
-    // Named-user slash paths are the measured exception; preserve their final
-    // slash for `~user/` without changing generic tilde expansion.
-    let is_slashless_tilde = word.starts_with(b"~") && !word.contains(&b'/');
-    let is_named_user_path = is_named_user_tilde_path(word);
-    let mut expanded = if tilde_context != LeadingTildeContext::Escaped
-        && ((opts.expand_tilde && !is_slashless_tilde)
-            || expands_leading_tilde
-            || is_named_user_path)
+    if tilde_context == LeadingTildeContext::Escaped
+        || !word.starts_with(b"~")
+        || !word.contains(&b'/')
     {
-        expand_tilde_bytes(word)
-    } else {
-        word.to_vec()
+        return Cow::Borrowed(word);
+    }
+    let Some(mut expanded) = expand_tilde_word_bytes(word) else {
+        return Cow::Borrowed(word);
     };
-    if is_named_user_path && word.ends_with(b"/") && !expanded.ends_with(b"/") {
+    // Retain the final slash of `~user/` without changing generic expansion.
+    if !word.starts_with(b"~/") && word.ends_with(b"/") && !expanded.ends_with(b"/") {
         expanded.push(b'/');
     }
-    expanded
+    Cow::Owned(expanded)
 }
 
 pub(crate) fn filenames_response(candidates: Vec<CompletionCandidate>) -> CompletionResponse {
@@ -532,7 +519,7 @@ fn is_path_separator(byte: u8) -> bool {
     byte == b'/' || (cfg!(windows) && byte == b'\\')
 }
 
-pub(crate) fn split_word_path_bytes(word: &[u8]) -> (Vec<u8>, &[u8], Vec<u8>) {
+pub(crate) fn split_word_path_bytes(word: &[u8]) -> (&[u8], &[u8], &[u8]) {
     if let Some(pos) = word.iter().rposition(|byte| is_path_separator(*byte)) {
         let prefix = &word[pos + 1..];
         // Keep the separator in the lookup word for a Windows drive root
@@ -543,14 +530,14 @@ pub(crate) fn split_word_path_bytes(word: &[u8]) -> (Vec<u8>, &[u8], Vec<u8>) {
         } else {
             pos
         };
-        return (word[..dir_end].to_vec(), prefix, word[..=pos].to_vec());
+        return (&word[..dir_end], prefix, &word[..=pos]);
     }
     if cfg!(windows) && word.len() >= 2 && word[0].is_ascii_alphabetic() && word[1] == b':' {
         // No separator: look up the drive's current directory, not its root,
         // and retain the drive designator without inserting a separator.
-        return (word[..2].to_vec(), &word[2..], word[..2].to_vec());
+        return (&word[..2], &word[2..], &word[..2]);
     }
-    (b".".to_vec(), word, Vec::new())
+    (b".", word, &[])
 }
 
 pub(crate) fn join_display_dir(display_dir: &[u8], name: &[u8]) -> Vec<u8> {

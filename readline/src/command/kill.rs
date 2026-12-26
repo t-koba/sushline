@@ -122,7 +122,6 @@ where
                 {
                     return Ok(EditorOutcome::Continue);
                 }
-                state.record_undo();
                 if !state.yank_pop() {
                     self.ding()?;
                 }

@@ -165,7 +165,7 @@ where
     /// Host-supplied starting column for the next read (one-shot, default 0).
     pub(crate) pending_initial_column: Option<usize>,
     pub(crate) history_expansion_state: HistoryExpansionState,
-    pub(crate) kill_ring: Vec<std::sync::Arc<Vec<u8>>>,
+    pub(crate) kill_ring: KillRing,
     pub(crate) last_keyboard_macro: Option<std::sync::Arc<MacroInput>>,
     pub(crate) keyboard_macro_recording: Option<MacroInput>,
     pub(crate) pending_macro_replay: MacroInput,
@@ -249,7 +249,7 @@ where
             pending_initial_line: None,
             pending_initial_column: None,
             history_expansion_state: HistoryExpansionState::new(),
-            kill_ring: Vec::new(),
+            kill_ring: KillRing::default(),
             last_keyboard_macro: None,
             keyboard_macro_recording: None,
             pending_macro_replay: MacroInput::default(),
@@ -766,7 +766,7 @@ where
         // An unfinished keyboard-macro recording also lives on `Editor`:
         // GNU Readline keeps recording across prompts, so a definition
         // started in one read continues in the next.
-        state.kill.kill_ring = self.kill_ring.clone();
+        state.kill.ring = self.kill_ring.clone();
         state.macro_state.last_keyboard_macro = self.last_keyboard_macro.clone();
         state.macro_state.keyboard_macro = self.keyboard_macro_recording.clone();
         state.search.memory = self.search_memory.clone();
@@ -777,7 +777,7 @@ where
     }
 
     fn save_persistent_state(&mut self, state: &EditorState) {
-        self.kill_ring = state.kill.kill_ring.clone();
+        self.kill_ring = state.kill.ring.clone();
         self.last_keyboard_macro = state.macro_state.last_keyboard_macro.clone();
         self.keyboard_macro_recording = state.macro_state.keyboard_macro.clone();
         self.search_memory = state.search.memory.clone();

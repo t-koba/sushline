@@ -1840,24 +1840,16 @@ fn last_keyboard_macro_persists_across_reads_for_replay() {
 }
 
 #[test]
-fn killed_text_persists_across_reads_for_yank() {
-    // GNU keeps killed text on the kill ring across prompts: killing `abc`
-    // with C-u, accepting the empty line, then yanking with C-y replays it.
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"abc".to_vec()),
-        TerminalEvent::Bytes(vec![0x15]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
+fn yank_pop_selects_the_default_across_reads_until_the_next_kill() {
+    let keys = b"long\x15\rx\x15\r\x19\x1d\x19\r\x19\r\
+                 new\x15\x19\x1d\x1f\r\x19\r\x19\x1d\x1f\x1f\r";
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
     let mut line = Editor::new(isolated_config(), terminal, History::new());
-    let first = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-    assert_eq!(first, ReadlineResult::Line(Vec::new()));
-
-    *line.terminal_mut() = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(vec![0x19]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let second = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-    assert_eq!(second, ReadlineResult::Line(b"abc".to_vec()));
+    line.load_inputrc_str(r#""\C-]": yank-pop"#).unwrap();
+    for expected in ["", "", "longlong", "long", "", "x", "x"] {
+        let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
+        assert_eq!(result, ReadlineResult::Line(expected.as_bytes().to_vec()));
+    }
 }
 
 #[test]

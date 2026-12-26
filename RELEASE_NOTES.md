@@ -9,6 +9,9 @@
 
 ## Editing and replay
 
+- `yank-pop` selects the text for subsequent yanks, even at the next prompt,
+  until another kill. Undo once to remove the new yank and again to restore
+  the previous one.
 - In Emacs overwrite mode, undo reverses the last key and restores the
   starting cursor position, even past the end of the line. A counted replacement
   undoes as one command. Quoted bytes and inserted tabs still group with

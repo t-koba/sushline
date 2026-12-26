@@ -4,17 +4,23 @@ use super::EditorState;
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct KillRingState {
-    pub(crate) kill_ring: Vec<Arc<Vec<u8>>>,
+    pub(crate) ring: KillRing,
     pub(crate) last_was_kill: bool,
-    pub(crate) last_yank: Option<YankState>,
+    pub(crate) last_yank: Option<usize>,
     pub(crate) last_was_vi_put: bool,
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct YankState {
-    pub(crate) start: usize,
-    pub(crate) end: usize,
-    pub(crate) kill_index: usize,
+/// Selection persists across reads; eligibility for yank-pop does not.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct KillRing {
+    entries: Vec<Arc<Vec<u8>>>,
+    selected: usize,
+}
+
+impl KillRing {
+    fn current(&self) -> Option<&Vec<u8>> {
+        self.entries.get(self.selected).map(Arc::as_ref)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -66,7 +72,7 @@ impl EditorState {
 
         if allow_append
             && self.kill.last_was_kill
-            && let Some(last) = self.kill.kill_ring.last_mut()
+            && let Some(last) = self.kill.ring.entries.last_mut()
         {
             let last = Arc::make_mut(last);
             match direction {
@@ -76,11 +82,12 @@ impl EditorState {
                 }
             }
         } else {
-            if self.kill.kill_ring.len() >= MAX_KILLS {
-                self.kill.kill_ring.remove(0);
+            if self.kill.ring.entries.len() >= MAX_KILLS {
+                self.kill.ring.entries.remove(0);
             }
-            self.kill.kill_ring.push(Arc::new(text));
+            self.kill.ring.entries.push(Arc::new(text));
         }
+        self.kill.ring.selected = self.kill.ring.entries.len() - 1;
         self.kill.last_was_kill = true;
     }
 
@@ -88,18 +95,13 @@ impl EditorState {
         self.commit_pending_undo();
         self.kill.last_was_kill = false;
         self.kill.last_was_vi_put = false;
-        let Some(index) = self.kill.kill_ring.len().checked_sub(1) else {
-            self.kill.last_yank = None;
+        let Some(text) = self.kill.ring.current() else {
             return false;
         };
         let start = self.buffer.point();
-        self.buffer.insert_bytes(&self.kill.kill_ring[index]);
+        self.buffer.insert_bytes(text);
         self.record_insertion(start);
-        self.kill.last_yank = Some(YankState {
-            start,
-            end: self.buffer.point(),
-            kill_index: index,
-        });
+        self.kill.last_yank = Some(start);
         self.note_history_edit();
         // GNU's Emacs yank leaves the mark at the start of the inserted text,
         // so exchange-point-and-mark returns there. Vi put uses a separate
@@ -111,29 +113,26 @@ impl EditorState {
     pub(crate) fn yank_pop(&mut self) -> bool {
         self.kill.last_was_kill = false;
         self.kill.last_was_vi_put = false;
-        let Some(last_yank) = self.kill.last_yank else {
+        let Some(start) = self.kill.last_yank.take() else {
             return false;
         };
-        if self.kill.kill_ring.is_empty() {
-            self.kill.last_yank = None;
+        let end = self.buffer.point();
+        let ring = &mut self.kill.ring;
+        if !ring
+            .current()
+            .is_some_and(|text| self.buffer.as_bytes().get(start..end) == Some(text.as_slice()))
+        {
             return false;
         }
-
-        let next_index = if last_yank.kill_index == 0 {
-            self.kill.kill_ring.len() - 1
-        } else {
-            last_yank.kill_index - 1
-        };
-        let text = self.kill.kill_ring[next_index].clone();
-        self.buffer
-            .replace_range_bytes(last_yank.start, last_yank.end, &text);
-        self.kill.last_yank = Some(YankState {
-            start: last_yank.start,
-            end: last_yank.start + text.len(),
-            kill_index: next_index,
-        });
-        self.note_history_edit();
-        true
+        ring.selected = ring
+            .selected
+            .checked_sub(1)
+            .unwrap_or(ring.entries.len() - 1);
+        // GNU undoes the new yank and the removal of its predecessor separately.
+        self.commit_pending_undo();
+        let deleted = self.buffer.delete_range_bytes(start, end);
+        self.record_deletion(deleted);
+        self.yank()
     }
 
     /// Both a direct put and dot insert all copies at one position. In
@@ -156,7 +155,7 @@ impl EditorState {
             .active_vi_register
             .take()
             .and_then(|register| self.vi.vi_registers.get(&register.to_ascii_lowercase()))
-            .or_else(|| self.kill.kill_ring.last().map(Arc::as_ref))
+            .or_else(|| self.kill.ring.current())
         else {
             return Ok(false);
         };

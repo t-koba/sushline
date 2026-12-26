@@ -154,53 +154,47 @@ fn shell_filename_suffix_overlap_len(
     raw_suffix: &[u8],
     quote: Option<char>,
 ) -> Option<usize> {
-    let mut semantic_suffix = Vec::new();
-    let mut raw_prefix_lengths = Vec::new();
+    let mut remaining = completion;
+    let mut matched_end = 0;
     let mut index = 0;
-    while let Some(byte) = raw_suffix.get(index).copied() {
-        match byte {
+    while let Some(&byte) = raw_suffix.get(index) {
+        let (decoded, width) = match byte {
             b'\'' if quote == Some('\'') => {
                 // A quoted apostrophe closes the quote, escapes the byte, and reopens it.
                 if !raw_suffix[index..].starts_with(b"'\\''") {
-                    break; // Keep a standalone shell closer out of the semantic overlap.
+                    break;
                 }
-                semantic_suffix.push(b'\'');
-                index += 4;
-                raw_prefix_lengths.push(index);
+                (byte, 4)
             }
             b'\\' if quote != Some('\'') => match raw_suffix.get(index + 1).copied() {
-                Some(b'\n') => index += 2,
+                Some(b'\n') => {
+                    index += 2;
+                    continue;
+                }
                 Some(escaped)
                     if quote.is_none() || matches!(escaped, b'"' | b'\\' | b'$' | b'`') =>
                 {
-                    semantic_suffix.push(escaped);
-                    index += 2;
-                    raw_prefix_lengths.push(index);
+                    (escaped, 2)
                 }
-                _ => {
-                    semantic_suffix.push(b'\\');
-                    index += 1;
-                    raw_prefix_lengths.push(index);
-                }
+                _ => (byte, 1),
             },
-            b'"' if quote == Some('"') => break, // Keep the existing shell closer.
+            b'"' if quote == Some('"') => break,
             b'\'' | b'"' if quote.is_none() => return None,
             byte if quote.is_none() && byte.is_ascii_whitespace() => break,
-            byte => {
-                semantic_suffix.push(byte);
-                index += 1;
-                raw_prefix_lengths.push(index);
-            }
+            byte => (byte, 1),
+        };
+        index += width;
+        if let Some(rest) = remaining.strip_prefix(&[decoded]) {
+            remaining = rest;
+            matched_end = index;
+        } else if quote.is_some() {
+            break;
+        } else {
+            // A later unescaped quote invalidates the whole unquoted overlap.
+            remaining = &[];
         }
     }
-
-    let overlap = completion_suffix_overlap_len(completion, &semantic_suffix);
-    Some(
-        overlap
-            .checked_sub(1)
-            .and_then(|index| raw_prefix_lengths.get(index).copied())
-            .unwrap_or(0),
-    )
+    Some(matched_end)
 }
 
 impl<T, H: HistoryBackend> Editor<T, H>
@@ -1062,7 +1056,7 @@ mod tests {
             (b"a b", b"a b", Some(1)),
             (b"ab", b"a\\\nb", Some(4)),
             (b"\"", b"\"", None),
-            (b"'", b"'", None),
+            (b"a", b"ax'", None),
         ] {
             assert_eq!(
                 shell_filename_suffix_overlap_len(completion, raw_suffix, None),

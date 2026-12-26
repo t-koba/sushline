@@ -29,7 +29,8 @@
 
 - Vi `.` repeats pasted and quoted text literally, including newlines.
   After the first Escape or an insert-mode rubout or kill, it repeats the
-  last insertion group. `R` repeats by character, not byte. After `P`, `3.`
+  last insertion group, including insertions made by macros. `R` repeats
+  by character, not byte. After `P`, `3.`
   puts three intact copies. Undo returns to the start of a repeated insertion
   and steps through a counted `~` one letter at a time. Counted `r` replaces
   the selected text in one pass without copying the rest of the line.

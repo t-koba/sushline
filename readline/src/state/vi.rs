@@ -120,9 +120,6 @@ impl EditorState {
     }
 
     pub(crate) fn begin_vi_insert_change(&mut self, key: &[u8]) {
-        if self.macro_state.replaying_macro {
-            return;
-        }
         self.note_new_vi_change();
         let mut change = std::mem::take(&mut self.vi.vi_count_keys);
         change.extend_from_slice(key);

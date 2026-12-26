@@ -1830,11 +1830,13 @@ fn keyboard_macros_replay_literal_input_and_query_exit_keys_once() {
 }
 
 #[test]
-fn keyboard_macros_keep_vi_motion_and_replacement_targets() {
+fn vi_macros_preserve_character_arguments_and_dot_changes() {
     for (keys, expected) in [
         (b"abcb\x1b0QfbrXWE\r".as_slice(), b"aXcX".as_slice()),
         // Record dot, not both dot and the deletion it replays.
         (b"abcde\x1b0xQ.WE\r", b"de"),
+        // Dot repeats the macro insertion, not the earlier deletion.
+        (b"abcde\x1b0xMl.\r", b"XYXYbcde"),
     ] {
         let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
         let mut editor = Editor::new(isolated_config(), terminal, History::new());
@@ -1845,6 +1847,7 @@ set keymap vi-command
 "Q": start-kbd-macro
 "W": end-kbd-macro
 "E": call-last-kbd-macro
+"M": "iXY\e"
 "#,
             )
             .unwrap();

@@ -4854,6 +4854,24 @@ fn host_edit_group_commits_one_raw_diff_between_separate_edits() {
 }
 
 #[test]
+fn vi_redo_rejects_a_recursive_binding_and_resumes_typed_input() {
+    let mut editor = editor_with_mode(24, EditingMode::Vi);
+    let mut read = editor.start_read_line(Prompt::new(""), &mut ()).unwrap();
+    assert_eq!(
+        read.feed(bytes(b"abc\x1b0x"), &mut ()).unwrap(),
+        Poll::Pending
+    );
+    read.with_configuration(|config| {
+        config.bind_api().apply_line(r#""x": vi-redo"#).unwrap();
+    })
+    .unwrap();
+    assert_eq!(
+        read.feed(bytes(b".iZ\r"), &mut ()).unwrap(),
+        Poll::Ready(ReadlineResult::Line(b"Zbc".to_vec()))
+    );
+}
+
+#[test]
 fn host_edit_group_keeps_its_undo_boundary_on_history_recall_in_vi() {
     let mut editor = editor_with_mode(24, EditingMode::Vi);
     editor.history_mut().push("old");

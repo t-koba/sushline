@@ -371,6 +371,29 @@ where
         }
     }
 
+    fn unwind_replay(
+        &mut self,
+        state: &mut EditorState,
+        outcome: EditorOutcome,
+    ) -> Result<EditorOutcome, ReadlineError> {
+        if state.macro_state.macro_depth != 0 || state.vi.replaying_vi_change {
+            return Ok(outcome);
+        }
+        self.pending_macro_replay.clear();
+        // Discard macro suffixes but keep physical input. Abort has
+        // already rung; only overflow needs a diagnostic and bell.
+        state.input.pending_key.clear();
+        state.input.prefix_meta_command_len = 0;
+        if matches!(outcome, EditorOutcome::MacroOverflow) {
+            self.write_diagnostic_below_rendered_line(
+                state,
+                "readline: maximum macro execution nesting level exceeded",
+            )?;
+            self.ding()?;
+        }
+        Ok(EditorOutcome::Continue)
+    }
+
     /// Replay uses current bindings, so a recorded key can itself call the
     /// last keyboard macro. Count both kinds of expansion on the same stack.
     pub(super) fn dispatch_macro(
@@ -395,22 +418,7 @@ where
             outcome,
             EditorOutcome::MacroOverflow | EditorOutcome::MacroAborted
         ) {
-            if state.macro_state.macro_depth != 0 {
-                return Ok(outcome);
-            }
-            self.pending_macro_replay.clear();
-            // Discard macro suffixes but keep physical input. Abort has
-            // already rung; only overflow needs a diagnostic and bell.
-            state.input.pending_key.clear();
-            state.input.prefix_meta_command_len = 0;
-            if matches!(outcome, EditorOutcome::MacroOverflow) {
-                self.write_diagnostic_below_rendered_line(
-                    state,
-                    "readline: maximum macro execution nesting level exceeded",
-                )?;
-                self.ding()?;
-            }
-            return Ok(EditorOutcome::Continue);
+            return self.unwind_replay(state, outcome);
         }
         // Unwind inside out. A nested continuation must run before this
         // frame, and a partially dispatched key before the next byte.
@@ -1021,10 +1029,27 @@ where
         original_change: std::sync::Arc<ViChange>,
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
-        let omit_escape = Self::vi_change_replay_omits_escape(&original_change);
+        state.vi.replaying_vi_change = true;
+        let result = self.run_vi_change(state, &original_change, hooks);
+        state.restore_vi_redo(original_change);
+        state.vi.replaying_vi_change = false;
+        match result? {
+            outcome @ (EditorOutcome::MacroOverflow | EditorOutcome::MacroAborted) => {
+                self.unwind_replay(state, outcome)
+            }
+            outcome => Ok(outcome),
+        }
+    }
+
+    fn run_vi_change(
+        &mut self,
+        state: &mut EditorState,
+        original_change: &ViChange,
+        hooks: &mut impl Hooks,
+    ) -> Result<EditorOutcome, ReadlineError> {
+        let omit_escape = Self::vi_change_replay_omits_escape(original_change);
         if omit_escape {
             state.vi.zero_width_redo_replays += 1;
-            state.vi.replaying_vi_change = true;
         }
         let mut outcome = self.replay_vi_keys(state, &original_change.keys, hooks)?;
         if matches!(outcome, EditorOutcome::Continue) {
@@ -1066,8 +1091,6 @@ where
                     self.handle_unbound(state, KeyBytes::new(&original_change.exit), hooks)?;
             }
         }
-        state.restore_vi_redo(original_change);
-        state.vi.replaying_vi_change = false;
         Ok(outcome)
     }
 

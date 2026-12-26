@@ -697,6 +697,13 @@ where
                 }
             }
             "vi-redo" => {
+                // The saved keys use current bindings. A rebound key can
+                // resolve to dot itself, directly or through a macro.
+                if state.vi.replaying_vi_change {
+                    state.cancel_pending_command();
+                    self.ding()?;
+                    return Ok(EditorOutcome::MacroAborted);
+                }
                 let bytewise = self.char_motion_is_bytewise();
                 if state.vi.last_change_is_cancelled_operator {
                     state.buffer.move_end();

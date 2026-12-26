@@ -35,7 +35,8 @@
   the selected text in one pass without copying the rest of the line.
 - Keyboard macros replay typing, quoted input, pastes and history searches.
   They keep character-search targets, vi replacements and mark or register
-  names. Counts carry across prompts. Recursive rebinding stops playback without
+  names. Recording vi `.` no longer duplicates the change it repeats. Counts
+  carry across prompts. Recursive bindings stop macro or vi replay without
   losing your next key. Inputrc macros can search and accept a match.
 - Negative counts reverse byte motions; overshooting rings once. Screen-line
   motions move one terminal width in characters regardless of count.

@@ -129,7 +129,10 @@ impl EditorState {
     }
 
     pub(crate) fn record_macro_binding(&mut self, key: &[u8], binding: &KeyBinding) {
-        if self.macro_state.keyboard_macro.is_none() || self.macro_state.replaying_macro {
+        if self.macro_state.keyboard_macro.is_none()
+            || self.macro_state.replaying_macro
+            || self.vi.replaying_vi_change
+        {
             return;
         }
         if matches!(
@@ -183,6 +186,7 @@ impl EditorState {
 
     pub(crate) fn record_macro_raw_keys(&mut self, bytes: &[u8]) {
         if !self.macro_state.replaying_macro
+            && !self.vi.replaying_vi_change
             && let Some(macro_bytes) = self.macro_state.keyboard_macro.as_mut()
         {
             macro_bytes.bytes.extend_from_slice(bytes);

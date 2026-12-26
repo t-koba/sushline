@@ -523,6 +523,12 @@ fn vi_dot_repeats_the_complete_corrected_insertion() {
         ("z\x1b0iabc\x1b[D\x7f\x1b0.\r", "acacz"),
         ("abc\x1b[D\x1b[D\x1b[3~\x1b0.\r", "acac"),
         ("z\x1b0iabc\x1b[D\x1b[DZ\x1b0.\r", "aZbcaZbcz"),
+        // Insert in two separate line regions, then delete from the first
+        // region: dot follows the surviving inserted bytes in buffer order.
+        (
+            "wxyz\x1b0lliAB\x1b[D\x1b[D\x1b[D\x1b[DQ\x1b[C\x1b[C\x1b[C\x7f\x1b0.\r",
+            "QBQwxByz",
+        ),
     ] {
         let terminal = MemoryTerminal::with_events(vec![
             TerminalEvent::Bytes(keys.as_bytes().to_vec()),

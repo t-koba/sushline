@@ -243,11 +243,7 @@ where
                             && (initial.is_some() || !state.vi.last_change_is_initial_insert)
                         {
                             if let Some(text) = initial.filter(|text| !text.is_empty()) {
-                                state.set_initial_insert_vi_redo(ViChange {
-                                    keys: vec![b'i'],
-                                    text,
-                                    ..ViChange::default()
-                                });
+                                state.set_initial_insert_vi_redo(ViChange::initial_insert(text));
                             } else {
                                 state.vi.last_vi_change = None;
                                 state.vi.last_change_is_cancelled_operator = false;

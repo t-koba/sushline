@@ -8,81 +8,153 @@ use super::EditorState;
 pub(crate) struct ViChange {
     pub(crate) keys: Vec<u8>,
     pub(crate) text: Vec<u8>,
-    /// Buffer offset of `text[0]` while session edits stay within or next
-    /// to the inserted range; `None` falls back to typing-order updates.
-    pub(crate) text_start: Option<usize>,
+    /// Disjoint inserted byte ranges in buffer coordinates. Their text is
+    /// kept in buffer order so correction removes the matching inserted bytes.
+    text_ranges: Vec<InsertedRange>,
     pub(crate) exit: Vec<u8>,
     /// Printable replace steps, excluding quoted insertions and paste.
     pub(crate) overwrite_units: usize,
 }
 
+#[derive(Debug, Clone)]
+struct InsertedRange {
+    start: usize,
+    len: usize,
+}
+
 impl ViChange {
-    /// Splice `bytes` inserted at buffer offset `start` into the repeated
-    /// text at the matching place, so corrections inside the insertion
-    /// (moving left and deleting mid-text, for example) stay accurate.
-    /// An insertion disjoint from the tracked range drops positioning;
-    /// later updates then keep typing order instead.
+    pub(crate) fn initial_insert(text: Vec<u8>) -> Self {
+        Self {
+            keys: vec![b'i'],
+            text,
+            ..Self::default()
+        }
+    }
+
+    /// Add bytes at their current buffer offset, keeping repeated text in
+    /// buffer order even when one insert session edits disjoint line regions.
     pub(crate) fn insert_text(&mut self, start: usize, bytes: &[u8]) {
         if bytes.is_empty() {
             return;
         }
-        match self.text_start {
-            None => {
-                if self.text.is_empty() {
-                    self.text_start = Some(start);
-                }
-                self.text.extend_from_slice(bytes);
-            }
-            Some(base) => {
-                let end = base + self.text.len();
-                if (base..=end).contains(&start) {
-                    let at = start - base;
-                    self.text.splice(at..at, bytes.iter().copied());
-                } else if start + bytes.len() == base {
-                    self.text.splice(0..0, bytes.iter().copied());
-                    self.text_start = Some(start);
-                } else if start + bytes.len() < base {
-                    self.text.splice(0..0, bytes.iter().copied());
-                    self.text_start = None;
-                } else {
-                    self.text.extend_from_slice(bytes);
-                    self.text_start = None;
-                }
-            }
+        let len = bytes.len();
+        let index = self
+            .text_ranges
+            .partition_point(|range| range.start + range.len <= start);
+        let inside = self
+            .text_ranges
+            .get(index)
+            .is_some_and(|range| range.start < start && start < range.start + range.len);
+        let text_index = self.text_ranges[..index]
+            .iter()
+            .map(|range| range.len)
+            .sum::<usize>()
+            + if inside {
+                start - self.text_ranges[index].start
+            } else {
+                0
+            };
+
+        if inside {
+            self.text_ranges[index].len += len;
+        } else {
+            self.text_ranges.insert(index, InsertedRange { start, len });
         }
+        for range in self.text_ranges.iter_mut().skip(index + 1) {
+            range.start += len;
+        }
+        self.text
+            .splice(text_index..text_index, bytes.iter().copied());
+        self.merge_adjacent_ranges();
     }
 
-    /// Remove the buffer span `[start, start + len)` from the repeated
-    /// text, shifting the tracked range when the span precedes it.
+    /// Remove the deleted buffer span from every inserted range it overlaps,
+    /// shifting later ranges and preserving disjoint ranges on either side.
     pub(crate) fn remove_text(&mut self, start: usize, len: usize) {
         if len == 0 {
             return;
         }
-        match self.text_start {
-            None => {
-                let keep = self.text.len().saturating_sub(len);
-                self.text.truncate(keep);
-            }
-            Some(base) => {
-                let end = base + self.text.len();
-                let deleted_end = start + len;
-                if deleted_end <= base {
-                    self.text_start = Some(base - len);
-                } else if start < end {
-                    let from = start.max(base);
-                    let to = deleted_end.min(end);
-                    self.text.drain(from - base..to - base);
-                    if start < base {
-                        self.text_start = Some(start);
-                    }
+        let deleted_end = start.saturating_add(len);
+        let mut next_text = Vec::with_capacity(self.text.len());
+        let mut next_ranges = Vec::with_capacity(self.text_ranges.len());
+        let mut text_offset = 0;
+        for range in &self.text_ranges {
+            let range_end = range.start + range.len;
+            if range_end <= start {
+                Self::push_range(
+                    &mut next_ranges,
+                    &mut next_text,
+                    range.start,
+                    &self.text[text_offset..text_offset + range.len],
+                );
+            } else if range.start >= deleted_end {
+                Self::push_range(
+                    &mut next_ranges,
+                    &mut next_text,
+                    range.start - len,
+                    &self.text[text_offset..text_offset + range.len],
+                );
+            } else {
+                let prefix_len = start.saturating_sub(range.start).min(range.len);
+                if prefix_len != 0 {
+                    Self::push_range(
+                        &mut next_ranges,
+                        &mut next_text,
+                        range.start,
+                        &self.text[text_offset..text_offset + prefix_len],
+                    );
+                }
+                let suffix_start = deleted_end.max(range.start).min(range_end);
+                let suffix_len = range_end - suffix_start;
+                if suffix_len != 0 {
+                    let from = text_offset + suffix_start - range.start;
+                    Self::push_range(
+                        &mut next_ranges,
+                        &mut next_text,
+                        suffix_start - len,
+                        &self.text[from..from + suffix_len],
+                    );
                 }
             }
+            text_offset += range.len;
         }
+        self.text = next_text;
+        self.text_ranges = next_ranges;
     }
 
     pub(crate) fn replace_text(&mut self, start: usize, deleted_len: usize, bytes: &[u8]) {
         self.remove_text(start, deleted_len);
         self.insert_text(start, bytes);
+    }
+
+    fn push_range(ranges: &mut Vec<InsertedRange>, text: &mut Vec<u8>, start: usize, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        if let Some(last) = ranges.last_mut()
+            && last.start + last.len == start
+        {
+            last.len += bytes.len();
+        } else {
+            ranges.push(InsertedRange {
+                start,
+                len: bytes.len(),
+            });
+        }
+        text.extend_from_slice(bytes);
+    }
+
+    fn merge_adjacent_ranges(&mut self) {
+        let mut index = 0;
+        while index + 1 < self.text_ranges.len() {
+            let end = self.text_ranges[index].start + self.text_ranges[index].len;
+            if end == self.text_ranges[index + 1].start {
+                let next = self.text_ranges.remove(index + 1);
+                self.text_ranges[index].len += next.len;
+            } else {
+                index += 1;
+            }
+        }
     }
 }
 

@@ -489,9 +489,8 @@ fn vi_multibyte_character_search_takes_the_whole_character() {
         TerminalEvent::Bytes(b"0".to_vec()),
         TerminalEvent::Bytes(b"f".to_vec()),
         TerminalEvent::Bytes(vec![0xC3]),
-        TerminalEvent::Bytes(vec![0xA9]),
-        TerminalEvent::Bytes(b"i".to_vec()),
-        TerminalEvent::Bytes(b"X".to_vec()),
+        // The suffix starts an insert command, not part of the target.
+        TerminalEvent::Bytes(b"\xA9iX".to_vec()),
         TerminalEvent::Bytes(b"\x1b".to_vec()),
         TerminalEvent::Bytes(b"\r".to_vec()),
     ]);

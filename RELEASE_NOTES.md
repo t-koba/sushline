@@ -73,6 +73,8 @@
 - Completion handles long shared prefixes with less work, checks only matching
   `PATH` names for executability and formats rows as you page through them.
 - Long lines, large pastes and queued reads need fewer scans and copies, from
-  character counting and redisplay through acceptance. History searches reuse
-  queries. Expansion streams word ranges, stops at numeric endpoints and
-  avoids repeated copies when quoting fields or chaining path modifiers.
+  character counting and redisplay through acceptance. Character searches
+  and vi `r` read their target without copying a complete input batch.
+  History searches reuse queries. Expansion streams word ranges, stops at
+  numeric endpoints and avoids repeated copies when quoting fields or
+  chaining path modifiers.

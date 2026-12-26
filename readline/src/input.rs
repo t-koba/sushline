@@ -678,30 +678,18 @@ where
         input: KeyBytes<'_>,
         hooks: &mut impl Hooks,
     ) -> Result<EditorOutcome, ReadlineError> {
-        // GNU reads a whole character as the replacement key in a UTF-8
-        // locale, but only one byte when byte motion is in effect. Hold an
-        // incomplete character across split reads in the character path, or
-        // a lead byte would be committed and its continuations ring as keys.
         let bytewise = self.char_motion_is_bytewise();
-        let mut buffered = std::mem::take(&mut state.input.pending_char_bytes);
-        buffered.extend_from_slice(input.as_slice());
-        if !bytewise && is_incomplete_utf8_prefix(&buffered) {
-            state.input.pending_char_bytes = buffered;
+        let mut joined = Vec::new();
+        let Some((first, rest)) =
+            take_pending_character(state, input.as_slice(), bytewise, &mut joined)
+        else {
             return Ok(EditorOutcome::Continue);
-        }
-        let bytes = buffered.as_slice();
-        // Fragmentation-invariant: only the first unit is the replacement;
-        // trailing bytes are separate input like split reads.
-        if bytes.is_empty() {
+        };
+        if first.is_empty() {
             state.input.pending_replace = false;
             state.consume_numeric_arg_unless_prefix();
             return Ok(EditorOutcome::Continue);
         }
-        let (first, rest) = if bytewise {
-            split_first_byte(bytes)
-        } else {
-            split_first_unit(bytes)
-        };
         let count = repeat_count(state.take_numeric_arg());
         state.input.pending_replace = false;
         if first == [0x1b] {
@@ -1248,11 +1236,11 @@ where
         // mark and register names: the search fails and rings, and any
         // following sequence tail dispatches ordinarily (see the bash
         // oracle fixtures for char search with an ESC target).
-        // A byte-oriented search takes one raw byte; otherwise the bytes of
-        // an incomplete character wait for the rest of it and the search
-        // stays pending.
         let bytewise = self.variables.is_on("byte-oriented");
-        let Some((first, rest)) = take_pending_character(state, input.as_slice(), bytewise) else {
+        let mut joined = Vec::new();
+        let Some((first, rest)) =
+            take_pending_character(state, input.as_slice(), bytewise, &mut joined)
+        else {
             return Ok(Some(EditorOutcome::Continue));
         };
         let Some(search) = state.vi.pending_char_search.take() else {
@@ -1264,7 +1252,7 @@ where
 
         // Fragmentation-invariant: only the first character is the search
         // key; trailing bytes are separate input like split reads.
-        if let Some(ch) = char_search_key(&first) {
+        if let Some(ch) = char_search_key(first) {
             let success = self.apply_char_search(
                 state,
                 search,
@@ -1284,7 +1272,7 @@ where
                     search,
                     crate::state::CharSearchMode::Forward | crate::state::CharSearchMode::Backward
                 );
-                self.finish_vi_motion_operator(state, op_start, &first, true, widen.then_some(ch));
+                self.finish_vi_motion_operator(state, op_start, first, true, widen.then_some(ch));
                 state.after_non_kill_command();
                 state.consume_numeric_arg_unless_prefix();
                 state.input.changed_display = true;
@@ -1310,7 +1298,7 @@ where
         }
 
         if !rest.is_empty() {
-            let remainder_outcome = self.handle_character_suffix(state, input, &rest, hooks)?;
+            let remainder_outcome = self.handle_character_suffix(state, input, rest, hooks)?;
             return Ok(Some(remainder_outcome));
         }
         Ok(Some(EditorOutcome::Continue))
@@ -1471,10 +1459,11 @@ where
 /// input: a valid lead byte plus only continuation bytes so far, shorter
 /// than the char length.
 fn is_incomplete_utf8_prefix(bytes: &[u8]) -> bool {
-    matches!(
-        std::str::from_utf8(bytes),
-        Err(error) if error.valid_up_to() == 0 && error.error_len().is_none()
-    )
+    bytes.len() < 4
+        && matches!(
+            std::str::from_utf8(bytes),
+            Err(error) if error.valid_up_to() == 0 && error.error_len().is_none()
+        )
 }
 
 /// Splits the first input unit (one ASCII byte or one complete multibyte
@@ -1494,34 +1483,40 @@ fn split_first_byte(bytes: &[u8]) -> (&[u8], &[u8]) {
     bytes.split_at(1)
 }
 
-/// Assembles the key a pending character search consumes.
-///
-/// In byte-oriented mode the target is exactly one raw byte and the rest of
-/// the input is redispatched. Otherwise GNU Readline reads a whole character
-/// before a command that takes one consumes it, so a multibyte search
-/// target is one character: the search matches it and the rest of it never
-/// reaches the line. The bytes of an incomplete character wait here for the
-/// rest of it.
-fn take_pending_character(
+/// Search and vi replacement consume one byte or scalar. Borrow the batch
+/// directly unless the previous read ended in an incomplete character.
+fn take_pending_character<'a>(
     state: &mut EditorState,
-    bytes: &[u8],
+    bytes: &'a [u8],
     bytewise: bool,
-) -> Option<(Vec<u8>, Vec<u8>)> {
-    let mut buffered = std::mem::take(&mut state.input.pending_char_bytes);
-    buffered.extend_from_slice(bytes);
-    if bytewise {
-        if buffered.is_empty() {
-            return Some((Vec::new(), Vec::new()));
+    joined: &'a mut Vec<u8>,
+) -> Option<(&'a [u8], &'a [u8])> {
+    let pending = &mut state.input.pending_char_bytes;
+    if pending.is_empty() {
+        if bytewise {
+            return Some(split_first_byte(bytes));
         }
-        let rest = buffered.split_off(1);
-        return Some((buffered, rest));
-    }
-    if is_incomplete_utf8_prefix(&buffered) {
-        state.input.pending_char_bytes = buffered;
+        if !is_incomplete_utf8_prefix(bytes) {
+            return Some(split_first_unit(bytes));
+        }
+        pending.extend_from_slice(bytes);
         return None;
     }
-    let (first, rest) = split_first_unit(&buffered);
-    Some((first.to_vec(), rest.to_vec()))
+    let prefix = pending.len();
+    // A UTF-8 scalar takes at most four bytes, regardless of the suffix.
+    pending.extend(bytes.iter().take(4 - prefix));
+    if !bytewise && is_incomplete_utf8_prefix(pending) {
+        return None;
+    }
+    *joined = std::mem::take(pending);
+    let len = if bytewise { 1 } else { first_unit_len(joined) };
+    if len < prefix {
+        // Malformed input: the suffix includes bytes from the earlier read.
+        joined.truncate(prefix);
+        joined.extend_from_slice(bytes);
+        return Some(joined.split_at(len));
+    }
+    Some((&joined[..len], &bytes[len - prefix..]))
 }
 
 fn first_unit_len(bytes: &[u8]) -> usize {

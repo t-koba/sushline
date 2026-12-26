@@ -1125,10 +1125,8 @@ where
 }
 
 fn last_search_query_character_start(query: &[u8]) -> usize {
-    std::str::from_utf8(query)
-        .ok()
-        .and_then(|query| query.char_indices().next_back().map(|(index, _)| index))
-        .unwrap_or_else(|| query.len().saturating_sub(1))
+    crate::buffer::decoded_unit_containing(query, query.len().saturating_sub(1))
+        .map_or(0, |(start, _, _)| start)
 }
 
 fn keep_search_match(search: &ReverseSearchState, keep_failed_query: bool) -> bool {

@@ -3131,9 +3131,16 @@ fn non_incremental_search_backspace_deletes_one_utf8_character() {
     ] {
         let mut history = History::new();
         history.push("echo A-あ");
-        history.push("echo B-い");
+        // A raw byte before the scalar must not force bytewise deletion.
+        let raw = if delete == 0x08 {
+            b"\xff".as_slice()
+        } else {
+            b""
+        };
+        let expected = [b"echo B-".as_slice(), raw, "い".as_bytes()].concat();
+        history.push_bytes(expected.clone());
         history.reset_cursor();
-        let mut keys = prefix.to_vec();
+        let mut keys = [prefix, raw].concat();
         keys.extend_from_slice("あ".as_bytes());
         keys.push(delete);
         keys.extend_from_slice("い".as_bytes());
@@ -3143,11 +3150,7 @@ fn non_incremental_search_backspace_deletes_one_utf8_character() {
         let mut line = Editor::new(isolated_config(), terminal, history);
         line.load_inputrc_str(inputrc).unwrap();
         let result = line.read_line(Prompt::new("> "), &mut ()).unwrap();
-        assert_eq!(
-            result,
-            ReadlineResult::Line("echo B-い".as_bytes().to_vec()),
-            "{name}"
-        );
+        assert_eq!(result, ReadlineResult::Line(expected), "{name}");
     }
 }
 

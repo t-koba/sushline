@@ -1,4 +1,4 @@
-use super::{DecodedUnit, LineBuffer, decoded_units};
+use super::{DecodedUnit, LineBuffer, decoded_unit_containing, decoded_units};
 
 /// GNU Readline's `whitespace` predicate for vi motions: raw space or tab.
 fn is_vi_whitespace(byte: u8) -> bool {
@@ -1713,9 +1713,8 @@ impl LineBuffer {
         end: usize,
     ) -> (Option<usize>, bool) {
         // An inclusive byte limit also admits the scalar spanning that byte.
-        let mut limit = self
-            .decoded_unit_containing(end)
-            .map_or(self.bytes.len(), |(_, end, _)| end);
+        let mut limit =
+            decoded_unit_containing(&self.bytes, end).map_or(self.bytes.len(), |(_, end, _)| end);
         let chars = std::iter::from_fn(|| {
             let (idx, ch) = self.prev_char(limit)?;
             limit = idx;

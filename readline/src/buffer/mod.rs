@@ -117,6 +117,34 @@ pub(crate) fn decode_unit_at(bytes: &[u8], idx: usize) -> Option<(usize, Decoded
     Some((idx + 1, unit))
 }
 
+impl DecodedUnit {
+    fn as_char(self) -> char {
+        match self {
+            Self::Char(ch) => ch,
+            Self::Raw(byte) => private_byte_char(byte),
+        }
+    }
+}
+
+/// The decoded scalar or raw byte spanning `idx`. UTF-8 has at most three
+/// continuation bytes, even if a run of raw bytes looks much longer.
+pub(crate) fn decoded_unit_containing(
+    bytes: &[u8],
+    idx: usize,
+) -> Option<(usize, usize, DecodedUnit)> {
+    let byte = *bytes.get(idx)?;
+    let mut start = idx;
+    while start > idx.saturating_sub(3) && bytes[start] & 0xc0 == 0x80 {
+        start -= 1;
+    }
+    let (end, unit) = decode_unit_at(bytes, start)?;
+    if end > idx {
+        Some((start, end, unit))
+    } else {
+        Some((idx, idx + 1, DecodedUnit::Raw(byte)))
+    }
+}
+
 fn decoded_units(bytes: &[u8]) -> impl Iterator<Item = (usize, usize, DecodedUnit)> + '_ {
     let mut start = 0;
     std::iter::from_fn(move || {
@@ -406,47 +434,17 @@ impl LineBuffer {
     }
 
     fn decoded_char_at(&self, idx: usize) -> Option<(usize, char)> {
-        decode_unit_at(&self.bytes, idx).map(|(end, unit)| {
-            let ch = match unit {
-                DecodedUnit::Char(ch) => ch,
-                DecodedUnit::Raw(byte) => private_byte_char(byte),
-            };
-            (end, ch)
-        })
+        decode_unit_at(&self.bytes, idx).map(|(end, unit)| (end, unit.as_char()))
     }
 
-    /// Previous decoded scalar, stepping backward over its UTF-8 bytes.
+    /// Previous complete unit, skipping a scalar that straddles the target.
     fn prev_char(&self, idx: usize) -> Option<(usize, char)> {
         let target = idx.min(self.bytes.len());
-        if target == 0 {
-            return None;
-        }
-        let mut leader = target - 1;
-        let mut scanned = 0;
-        while leader > 0 && self.bytes[leader] & 0xc0 == 0x80 && scanned < 3 {
-            leader -= 1;
-            scanned += 1;
-        }
-        // A UTF-8 scalar has at most three continuation bytes. A longer run
-        // cannot be one scalar, so the previous unit is its last raw byte;
-        // stopping there also avoids rescanning the whole run on each step.
-        if scanned == 3 && self.bytes[leader] & 0xc0 == 0x80 {
-            let (end, ch) = self.decoded_char_at(target - 1)?;
-            return (end == target).then_some((target - 1, ch));
-        }
-        let (end, ch) = self.decoded_char_at(leader)?;
-        if end == target {
-            return Some((leader, ch));
-        }
+        let (start, end, unit) = decoded_unit_containing(&self.bytes, target.checked_sub(1)?)?;
         if end > target {
-            // The target lies inside a sequence; step back to the last
-            // complete unit before its leader.
-            return self.prev_char(leader);
+            return self.prev_char(start);
         }
-        // Raw bytes follow a complete unit: the previous unit is the last of
-        // those bytes, not the earlier leader.
-        let (raw_end, raw_ch) = self.decoded_char_at(target - 1)?;
-        (raw_end == target).then_some((target - 1, raw_ch))
+        Some((start, unit.as_char()))
     }
 
     fn chars_from(&self, mut start: usize) -> impl Iterator<Item = (usize, char)> + '_ {
@@ -695,19 +693,6 @@ impl LineBuffer {
     /// Bound for scanning a valid UTF-8 run around the current point.
     const GRAPHEME_CHUNK_BYTES: usize = 64;
 
-    /// The decoded scalar or raw byte spanning `idx`.
-    fn decoded_unit_containing(&self, idx: usize) -> Option<(usize, usize, DecodedUnit)> {
-        let byte = *self.bytes.get(idx)?;
-        for start in idx.saturating_sub(3)..=idx {
-            if let Some((end, unit @ DecodedUnit::Char(_))) = decode_unit_at(&self.bytes, start)
-                && end > idx
-            {
-                return Some((start, end, unit));
-            }
-        }
-        Some((idx, idx + 1, DecodedUnit::Raw(byte)))
-    }
-
     /// A small valid UTF-8 chunk of the non-control run starting at `start`.
     /// A synthetic control marks a run boundary so the cursor sees a break.
     fn valid_run_forward_chunk(&self, start: usize) -> String {
@@ -822,7 +807,7 @@ impl LineBuffer {
         {
             return idx + 1;
         }
-        let Some((start, end, unit)) = self.decoded_unit_containing(idx) else {
+        let Some((start, end, unit)) = decoded_unit_containing(&self.bytes, idx) else {
             return self.bytes.len();
         };
         match unit {

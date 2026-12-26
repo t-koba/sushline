@@ -3,7 +3,10 @@
 //! This module owns conversion from buffer bytes to display strings and point
 //! widths, including control-character and meta-byte display semantics.
 
-use super::{DecodedUnit, LineBuffer, decoded_units, private_byte_char, private_byte_value};
+use super::{
+    DecodedUnit, LineBuffer, decoded_unit_containing, decoded_units, private_byte_char,
+    private_byte_value,
+};
 use crate::hooks::{HighlightSpan, is_valid_sgr};
 use crate::width::{advance_cell, char_width, cluster_width, visible_width};
 use std::borrow::Cow;
@@ -303,8 +306,10 @@ impl LineBuffer {
             }
             // Only the endpoints can split a scalar. Check overlap after
             // expansion, including adjacent spans inside the same scalar.
-            span.start = self.decoded_unit_containing(span.start).unwrap().0;
-            span.end = self.decoded_unit_containing(span.end - 1).unwrap().1;
+            span.start = decoded_unit_containing(&self.bytes, span.start).unwrap().0;
+            span.end = decoded_unit_containing(&self.bytes, span.end - 1)
+                .unwrap()
+                .1;
             if span.start < previous_end {
                 return Vec::new();
             }

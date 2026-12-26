@@ -226,28 +226,31 @@ where
                 };
                 let mut killed = Vec::new();
                 for _ in 0..arg.unsigned_abs() {
-                    let ((buffer, part), edited) =
-                        self.completion_hook(state, hooks, |hooks, editor| {
-                            let mut buffer = editor.state.buffer.clone();
-                            let part = if backward {
-                                shell_words::kill_shell_backward_word(&mut buffer, hooks, editor)
-                            } else {
-                                shell_words::kill_shell_forward_word(&mut buffer, hooks, editor)
-                            };
-                            (buffer, part)
-                        })?;
+                    let (spans, edited) =
+                        self.completion_hook(state, hooks, shell_words::hook_token_spans)?;
                     if edited {
-                        if !killed.is_empty() {
-                            state.push_kill(killed, direction, self.kill_append_allowed());
+                        if killed.is_empty() {
+                            return Ok(EditorOutcome::Continue);
                         }
-                        return Ok(EditorOutcome::Continue);
+                        break;
                     }
-                    state.buffer = buffer;
+                    let point = state.buffer.point();
+                    if !shell_words::move_shell_word(&mut state.buffer, spans.as_deref(), !backward)
+                    {
+                        break;
+                    }
+                    let next = state.buffer.point();
+                    let (start, end) = (point.min(next), point.max(next));
+                    let part = &state.buffer.as_bytes()[start..end];
                     if backward {
-                        killed.splice(0..0, part);
+                        killed.extend(part.iter().rev().copied());
                     } else {
-                        killed.extend(part);
+                        killed.extend_from_slice(part);
                     }
+                    state.buffer.replace_range_bytes(start, end, b"");
+                }
+                if backward {
+                    killed.reverse();
                 }
                 state.push_kill(killed, direction, self.kill_append_allowed());
             }

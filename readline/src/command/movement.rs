@@ -236,20 +236,18 @@ where
                 // A negative count reverses the command's direction.
                 let move_forward = forward != (arg < 0);
                 for _ in 0..arg.unsigned_abs() {
-                    let (buffer, edited) =
-                        self.completion_hook(state, hooks, |hooks, editor| {
-                            let mut buffer = editor.state.buffer.clone();
-                            if move_forward {
-                                shell_words::move_shell_forward_word(&mut buffer, hooks, editor);
-                            } else {
-                                shell_words::move_shell_backward_word(&mut buffer, hooks, editor);
-                            }
-                            buffer
-                        })?;
+                    let (spans, edited) =
+                        self.completion_hook(state, hooks, shell_words::hook_token_spans)?;
                     if edited {
                         return Ok(EditorOutcome::Continue);
                     }
-                    state.buffer = buffer;
+                    if !shell_words::move_shell_word(
+                        &mut state.buffer,
+                        spans.as_deref(),
+                        move_forward,
+                    ) {
+                        break;
+                    }
                 }
                 state.after_cursor_motion();
             }

@@ -1113,94 +1113,21 @@ fn shell_word_commands_use_hook_token_spans() {
             line: &[u8],
             _editor: &mut HookEditor<'_>,
         ) -> Option<Vec<(usize, usize)>> {
-            let mut spans = Vec::new();
-            let mut start = None;
-            for (idx, byte) in line.iter().copied().enumerate() {
-                if matches!(byte, b':' | b' ') {
-                    if let Some(start) = start.take() {
-                        spans.push((start, idx));
-                    }
-                } else {
-                    start.get_or_insert(idx);
-                }
-            }
-            if let Some(start) = start {
-                spans.push((start, line.len()));
-            }
-            Some(spans)
+            Some(test_word_spans(line))
         }
     }
 
     let inputrc = r#"
-"\C-o": shell-forward-word
+"\C-o": shell-transpose-words
 "\C-p": shell-backward-kill-word
-"\C-t": shell-transpose-words
+"\C-t": shell-forward-word
 "#;
-
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"aa:bb".to_vec()),
-        TerminalEvent::Bytes(vec![0x01, 0x0f]),
-        TerminalEvent::Bytes(b"X\r".to_vec()),
-    ]);
-    let mut hooks = ColonTokenHook;
-    let mut line = Editor::new(isolated_config(), terminal, History::new());
-    line.load_inputrc_str(inputrc).unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(result, ReadlineResult::Line(b"aaX:bb".to_vec()));
-
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"aa:bb".to_vec()),
-        TerminalEvent::Bytes(vec![0x10]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut hooks = ColonTokenHook;
-    let mut line = Editor::new(isolated_config(), terminal, History::new());
-    line.load_inputrc_str(inputrc).unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(result, ReadlineResult::Line(b"aa:".to_vec()));
-
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(b"aa:bb".to_vec()),
-        TerminalEvent::Bytes(vec![0x14]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut hooks = ColonTokenHook;
-    let mut line = Editor::new(isolated_config(), terminal, History::new());
-    line.load_inputrc_str(inputrc).unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(result, ReadlineResult::Line(b"bb:aa".to_vec()));
-}
-
-#[test]
-fn shell_transpose_words_uses_counted_hook_spans() {
-    struct ColonTokenHook;
-
-    impl Hooks for ColonTokenHook {
-        fn shell_word_spans(
-            &mut self,
-            line: &[u8],
-            _editor: &mut HookEditor<'_>,
-        ) -> Option<Vec<(usize, usize)>> {
-            let mut spans = Vec::new();
-            let mut start = None;
-            for (idx, byte) in line.iter().copied().enumerate() {
-                if matches!(byte, b':' | b' ') {
-                    if let Some(start) = start.take() {
-                        spans.push((start, idx));
-                    }
-                } else {
-                    start.get_or_insert(idx);
-                }
-            }
-            if let Some(start) = start {
-                spans.push((start, line.len()));
-            }
-            Some(spans)
-        }
-    }
-
     type Case = (&'static [u8], Option<usize>, &'static [u8], &'static str);
     let cases: &[Case] = &[
+        (b"aa:bb", Some(0), b"\x14X\r", "aaX:bb"),
+        (b"aa:bb", None, b"\x10\r", "aa:"),
+        (b"aa:bb", None, b"\x0f\r", "bb:aa"),
+        (b"aa:bb:cc", None, b"\x1b2\x10X\x19\r", "aa:Xbb:cc"),
         (b"aa:bb:cc:dd", None, b"\x1b2\x0fX\r", "aa:dd:cc:bbX"),
         (b"aa:bb:cc:dd", Some(2), b"\x1b2\x0fX\r", "cc:bb:aaX:dd"),
         (b"aa:bb:cc:dd", Some(2), b"\x1b-1\x0fX\r", "aaX:bb:cc:dd"),
@@ -1216,8 +1143,7 @@ fn shell_transpose_words_uses_counted_hook_spans() {
         keys.extend_from_slice(command_keys);
         let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys)]);
         let mut line = Editor::new(isolated_config(), terminal, History::new());
-        line.load_inputrc_str("\"\\C-o\": shell-transpose-words")
-            .unwrap();
+        line.load_inputrc_str(inputrc).unwrap();
         let result = line
             .read_line(Prompt::new("> "), &mut ColonTokenHook)
             .unwrap();
@@ -1446,11 +1372,11 @@ fn shell_word_spans_edit_cancels_shell_word_motion() {
     assert_eq!(result, ReadlineResult::Line(b"!Xone two".to_vec()));
 }
 
-fn space_word_spans(line: &[u8]) -> Vec<(usize, usize)> {
+fn test_word_spans(line: &[u8]) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
     let mut start = None;
     for (index, byte) in line.iter().enumerate() {
-        if *byte == b' ' {
+        if matches!(*byte, b' ' | b':') {
             if let Some(start) = start.take() {
                 spans.push((start, index));
             }
@@ -1478,7 +1404,7 @@ fn counted_shell_hook_sees_current_draft_per_step() {
             let snapshot = editor.snapshot();
             self.calls
                 .push((line.to_vec(), snapshot.line.to_vec(), snapshot.point));
-            Some(space_word_spans(line))
+            Some(test_word_spans(line))
         }
     }
     for (name, keys, inputrc, expected_line, expected_calls) in [
@@ -1501,6 +1427,13 @@ fn counted_shell_hook_sees_current_draft_per_step() {
                 (&b"one two three"[..], &b"one two three"[..], 0usize),
                 (&b"one two three"[..], &b"one two three"[..], 3usize),
             ][..],
+        ),
+        (
+            "stop at boundary",
+            &b"one\x1b9\x0f\r"[..],
+            r#""\C-o": shell-forward-word"#,
+            &b"one"[..],
+            &[(&b"one"[..], &b"one"[..], 3usize)][..],
         ),
     ] {
         let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);

@@ -2167,7 +2167,8 @@ pub trait Hooks {
     ///
     /// Ranges must be non-empty, sorted, non-overlapping, and within `line`.
     /// Invalid ranges are ignored and Sushline falls back to its built-in
-    /// command-word parser.
+    /// command-word parser. Counted shell motions and kills consult this hook
+    /// on each successive draft and stop when a step cannot advance.
     /// Called during command dispatch inside a read; explicit draft edits
     /// cancel the surrounding command; feedback and configuration do not.
     fn shell_word_spans(

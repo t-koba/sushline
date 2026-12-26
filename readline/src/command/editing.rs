@@ -540,15 +540,14 @@ where
             "shell-transpose-words" => {
                 state.record_undo();
                 let count = state.take_numeric_arg().unwrap_or(1);
-                let (buffer, edited) = self.completion_hook(state, hooks, |hooks, editor| {
-                    let mut buffer = editor.state.buffer.clone();
-                    shell_words::transpose_shell_words_by_count(&mut buffer, hooks, count, editor);
-                    buffer
-                })?;
-                if edited {
-                    return Ok(EditorOutcome::Continue);
+                if count != 0 {
+                    let (spans, edited) =
+                        self.completion_hook(state, hooks, shell_words::hook_token_spans)?;
+                    if edited {
+                        return Ok(EditorOutcome::Continue);
+                    }
+                    shell_words::transpose_shell_words_by_count(&mut state.buffer, spans, count);
                 }
-                state.buffer = buffer;
                 state.after_non_kill_command();
             }
             "spell-correct-word" => {

@@ -383,8 +383,14 @@ impl EditorState {
         let Some(step) = self.overwrite_steps.pop() else {
             return false;
         };
-        if let Some(change) = &mut self.vi.vi_insert_change {
-            change.remove_text(step.start, step.inserted_len);
+        if !step.replaced.is_empty()
+            && let Some(change) = &mut self.vi.vi_insert_change
+        {
+            // The caller snapshot the line just before this restore, so its
+            // undo entry lands at the current stack depth when committed.
+            change
+                .restored
+                .push((self.undo.undo_stack.len(), step.start, step.replaced.len()));
         }
         self.buffer
             .replace_range_bytes(step.start, step.start + step.inserted_len, &step.replaced);

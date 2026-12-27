@@ -507,6 +507,10 @@ fn vi_dot_repeats_the_complete_corrected_insertion() {
     for (keys, expected) in [
         ("a\u{e9}\x1b.\r", "aa\u{e9}\u{e9}"),
         ("XY\x7fZ\x1b.\r", "XXZZ"),
+        // Undo inside an explicit session drops its entry from the fold.
+        ("z\x1b0ibc\u{1f}d\x1b0.\r", "ddz"),
+        // A motion change folds only its own entry, not earlier edits.
+        ("ab cd\x1b0iX\x1bwcwY\x1b.\r", "Xab Y"),
         (
             "12345678901234567890ABC\x1b0.\r",
             "12345678901234567890ABC12345678901234567890ABC",
@@ -542,4 +546,22 @@ fn vi_dot_repeats_the_complete_corrected_insertion() {
             "{keys:?}"
         );
     }
+}
+
+#[test]
+fn vi_dot_repeats_completed_explicit_insertion() {
+    // Completion inside an explicit session lands as one undo entry, so dot
+    // repeats the completed word rather than the typed prefix.
+    let mut history = History::new();
+    history.push("foobar");
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(
+        b"z\x1b0ifo\x0f\x1b0.\r".to_vec(),
+    )]);
+    let mut line = Editor::new(Config::default(), terminal, history);
+    line.load_inputrc_str("set editing-mode vi\nset keymap vi-insert\n\"\\C-o\": dabbrev-expand")
+        .unwrap();
+    assert_eq!(
+        line.read_line(Prompt::new("> "), &mut ()).unwrap(),
+        ReadlineResult::Line(b"foobarfoobarz".to_vec())
+    );
 }

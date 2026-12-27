@@ -98,6 +98,55 @@ impl EditorState {
     /// must reset the same fields as new undo state is added.
     pub(crate) fn clear_undo(&mut self) {
         self.undo = UndoState::default();
+        if let Some(change) = &mut self.vi.vi_insert_change {
+            change.undo_depth = 0;
+        }
+    }
+
+    /// Fold committed undo entries from `start` into one net insertion, in
+    /// buffer order. This is the single source for vi dot text: undoing a
+    /// session edit pops its entry, and completion lands as one entry.
+    pub(crate) fn fold_undo_entries(
+        &self,
+        start: usize,
+        restored: &[(usize, usize, usize)],
+    ) -> crate::state::vi::ViChange {
+        let start = start.min(self.undo.undo_stack.len());
+        let mut change = crate::state::vi::ViChange::default();
+        for (index, entry) in self.undo.undo_stack[start..].iter().enumerate() {
+            if entry.deleted.is_empty() {
+                change.insert_text(entry.start, &entry.inserted);
+            } else if entry.inserted.is_empty() {
+                change.remove_text(entry.start, entry.deleted.len());
+            } else {
+                change.remove_text(entry.start, entry.deleted.len());
+                // Inserted segments except any a replace-mode backspace
+                // restored: overlapping offsets in this entry are originals.
+                let entry_index = start + index;
+                let mut excluded: Vec<(usize, usize)> = restored
+                    .iter()
+                    .filter(|(at, _, _)| *at == entry_index)
+                    .filter_map(|(_, span_start, span_len)| {
+                        let (span_start, span_len) = (*span_start, *span_len);
+                        let lo = span_start.max(entry.start);
+                        let hi = (span_start + span_len).min(entry.start + entry.inserted.len());
+                        (lo < hi).then(|| (lo - entry.start, hi - entry.start))
+                    })
+                    .collect();
+                excluded.sort_unstable();
+                let mut offset = 0;
+                for (lo, hi) in excluded {
+                    if offset < lo {
+                        change.insert_text(entry.start + offset, &entry.inserted[offset..lo]);
+                    }
+                    offset = offset.max(hi);
+                }
+                if offset < entry.inserted.len() {
+                    change.insert_text(entry.start + offset, &entry.inserted[offset..]);
+                }
+            }
+        }
+        change
     }
 
     /// First vi command entry discards undo but can reuse this read's
@@ -109,16 +158,7 @@ impl EditorState {
         self.commit_pending_undo();
         let start = self.undo.history_depth.min(self.undo.undo_stack.len());
         let had_live_edits = self.undo.undo_stack.len() > start;
-        let mut change = crate::state::vi::ViChange::default();
-        for entry in &self.undo.undo_stack[start..] {
-            if entry.deleted.is_empty() {
-                change.insert_text(entry.start, &entry.inserted);
-            } else if entry.inserted.is_empty() {
-                change.remove_text(entry.start, entry.deleted.len());
-            } else {
-                change.replace_text(entry.start, entry.deleted.len(), &entry.inserted);
-            }
-        }
+        let change = self.fold_undo_entries(start, &[]);
         self.clear_undo();
         had_live_edits.then_some(change.text)
     }
@@ -229,23 +269,12 @@ impl EditorState {
 
     pub(crate) fn record_insertion(&mut self, start: usize) {
         let inserted = self.buffer.range_bytes(start, self.buffer.point());
-        if let Some(change) = &mut self.vi.vi_insert_change {
-            change.insert_text(start, &inserted);
-        }
         self.record_change(start, Vec::new(), inserted, None);
     }
 
     pub(super) fn record_deletion(&mut self, deleted: Vec<u8>) {
-        // A standalone deletion corrects the insertion repeated by vi dot:
-        // remove the deleted span from the repeated text where it falls.
-        // Point sits at the span start, as `record_change` assumes below.
-        // Replace-mode backspace instead restores its recorded step.
-        if !deleted.is_empty()
-            && !self.overwrite_tracking
-            && let Some(change) = &mut self.vi.vi_insert_change
-        {
-            change.remove_text(self.buffer.point(), deleted.len());
-        }
+        // Point sits at the deleted span start, as `record_change` assumes.
+        // The entry itself corrects any vi dot text derived at insert exit.
         self.record_change(self.buffer.point(), deleted, Vec::new(), None);
     }
 
@@ -367,7 +396,15 @@ impl EditorState {
     // Earlier inverses depend on this one, so stop at the first mismatch.
     fn pop_undo(&mut self) -> Option<UndoRecord> {
         self.commit_pending_undo();
+        let popped_index = self.undo.undo_stack.len().saturating_sub(1);
         let entry = self.undo.undo_stack.pop()?;
+        // Undoing past an insert session's boundary moves the boundary with
+        // the stack, so later session edits still fold from the right place.
+        if let Some(change) = &mut self.vi.vi_insert_change
+            && popped_index < change.undo_depth
+        {
+            change.undo_depth = change.undo_depth.saturating_sub(1);
+        }
         self.undo.vi_put_undo = None;
         // Live undo is range-based: a registered inverse may intentionally
         // change the bytes covered by an older edit.
@@ -436,6 +473,9 @@ impl EditorState {
     }
 
     pub(crate) fn restore_undo_snapshot_lines(&mut self, lines: &[HistoryUndoEntry]) {
+        if let Some(change) = &mut self.vi.vi_insert_change {
+            change.undo_depth = lines.len();
+        }
         self.undo.vi_put_undo = None;
         self.undo.history_depth = lines.len();
         self.undo.undo_stack = lines

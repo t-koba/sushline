@@ -515,7 +515,11 @@ where
             }
             "vi-change-char" => {
                 state.input.pending_replace = true;
-                state.vi.vi_insert_change = Some(state.vi_key_sequence_for_change(key).into());
+                let undo_depth = state.undo.undo_stack.len();
+                let mut change: crate::state::ViChange =
+                    state.vi_key_sequence_for_change(key).into();
+                change.undo_depth = undo_depth;
+                state.vi.vi_insert_change = Some(change);
                 state.after_non_kill_command();
             }
             "vi-change-to" => {

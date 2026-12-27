@@ -648,7 +648,6 @@ where
         state.take_numeric_arg();
         if !pending.is_empty() {
             self.begin_literal_insert(state, pending.len() == 1, false);
-            state.record_vi_insert_bytes(start, &pending);
             state.record_inserted_overwrite_bytes(start, &pending);
             if state.buffer.is_empty() {
                 state.buffer = LineBuffer::from_bytes(pending);
@@ -756,7 +755,6 @@ where
         count: u32,
     ) -> std::io::Result<()> {
         let overwrites = state.overwrite_mode && !state.input.quoted_single_byte;
-        let insert_start = state.buffer.point();
         self.begin_literal_insert(state, count == 1 && bytes.len() == 1, overwrites);
         if !state.overwrite_mode {
             state.buffer.insert_repeated_bytes(bytes, count)?;
@@ -792,7 +790,6 @@ where
                 state.mark_noop_undo_if_unchanged();
             }
         }
-        state.record_vi_insert_bytes(insert_start, bytes);
         state.after_typed_insert(overwrites);
         Ok(())
     }

@@ -159,7 +159,6 @@ where
                 let overwrites = state.overwrite_mode
                     && !control
                     && (text.is_some() || self.char_motion_is_bytewise());
-                let insert_start = state.buffer.point();
                 state.record_insert_undo(
                     count == 1 && key.len() == 1,
                     self.keymap.current_builtin() == KeyMapName::ViInsert,
@@ -219,7 +218,6 @@ where
                         state.overwrite_step(state.buffer.point(), key);
                     }
                 }
-                state.record_vi_insert_bytes(insert_start, key);
                 if argument.is_none()
                     && matches!(key, b")" | b"]" | b"}")
                     && self.variable_is_on("blink-matching-paren")

@@ -14,6 +14,16 @@ pub(crate) struct ViChange {
     pub(crate) exit: Vec<u8>,
     /// Printable replace steps, excluding quoted insertions and paste.
     pub(crate) overwrite_units: usize,
+    /// Undo-stack depth when this insert change began. The repeated text is
+    /// derived at finish by folding the entries committed since this depth,
+    /// the same source the initial-insert path folds.
+    pub(crate) undo_depth: usize,
+    /// `(undo entry index, buffer start, len)` spans a replace-mode
+    /// backspace restored to pre-session bytes. Folding excludes those
+    /// inserted bytes: they are originals coming back, not session text.
+    /// A pending operator deletion joins the first typed entry at
+    /// `undo_depth`, so begin must not commit it away.
+    pub(crate) restored: Vec<(usize, usize, usize)>,
 }
 
 #[derive(Debug, Clone)]
@@ -120,11 +130,6 @@ impl ViChange {
         }
         self.text = next_text;
         self.text_ranges = next_ranges;
-    }
-
-    pub(crate) fn replace_text(&mut self, start: usize, deleted_len: usize, bytes: &[u8]) {
-        self.remove_text(start, deleted_len);
-        self.insert_text(start, bytes);
     }
 
     fn push_range(ranges: &mut Vec<InsertedRange>, text: &mut Vec<u8>, start: usize, bytes: &[u8]) {
@@ -266,19 +271,22 @@ impl EditorState {
 
     pub(crate) fn begin_vi_insert_change(&mut self, key: &[u8]) {
         self.note_new_vi_change();
+        let undo_depth = self.undo.undo_stack.len();
         let mut change = std::mem::take(&mut self.vi.vi_count_keys);
         change.extend_from_slice(key);
-        self.vi.vi_insert_change = Some(change.into());
-    }
-
-    pub(crate) fn record_vi_insert_bytes(&mut self, start: usize, key: &[u8]) {
-        if let Some(change) = self.vi.vi_insert_change.as_mut() {
-            change.insert_text(start, key);
-        }
+        let mut change: ViChange = change.into();
+        change.undo_depth = undo_depth;
+        self.vi.vi_insert_change = Some(change);
     }
 
     pub(crate) fn finish_vi_insert_change(&mut self, key: &[u8]) {
         if let Some(mut change) = self.vi.vi_insert_change.take() {
+            // Derive the repeated text from the session's committed edits,
+            // so undo and completion inside the session are reflected.
+            self.commit_pending_undo();
+            let derived = self.fold_undo_entries(change.undo_depth, &change.restored);
+            change.text = derived.text;
+            change.text_ranges = derived.text_ranges;
             change.exit.extend_from_slice(key);
             self.set_vi_redo(change);
         }
@@ -309,7 +317,10 @@ impl EditorState {
 
     pub(crate) fn finish_vi_operator_change(&mut self, op: ViOperator, change: Vec<u8>) {
         if matches!(op, ViOperator::Change) {
-            self.vi.vi_insert_change = Some(change.clone().into());
+            let undo_depth = self.undo.undo_stack.len();
+            let mut insert_change: ViChange = change.clone().into();
+            insert_change.undo_depth = undo_depth;
+            self.vi.vi_insert_change = Some(insert_change);
         }
         self.note_new_vi_change();
         self.set_vi_redo(change);

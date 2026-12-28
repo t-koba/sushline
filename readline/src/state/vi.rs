@@ -14,6 +14,9 @@ pub(crate) struct ViChange {
     pub(crate) exit: Vec<u8>,
     /// Printable replace steps, excluding quoted insertions and paste.
     pub(crate) overwrite_units: usize,
+    /// Added and restored units keyed by the undo entry that changed them.
+    /// Popping that entry reverses its contribution to the replay span.
+    pub(crate) overwrite_deltas: Vec<(usize, usize, usize)>,
     /// Undo-stack depth when this insert change began. The repeated text is
     /// derived at finish by folding the entries committed since this depth,
     /// the same source the initial-insert path folds.

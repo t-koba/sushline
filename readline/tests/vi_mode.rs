@@ -480,6 +480,24 @@ fn vi_mark_name_must_be_a_lowercase_letter() {
 }
 
 #[test]
+fn vi_replace_dot_width_follows_undo_inside_replace_mode() {
+    for (keys, expected) in [
+        ("abcdef\x1b0RXY\x1fZ\x1bl.\r", "abZZef"),
+        ("abcdef\x1b0RX\x7f\x1f\x1bl.\r", "XXcdef"),
+    ] {
+        let terminal =
+            MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.as_bytes().to_vec())]);
+        let mut line = Editor::new(Config::default(), terminal, History::new());
+        line.load_inputrc_str("set editing-mode vi").unwrap();
+        assert_eq!(
+            line.read_line(Prompt::new("> "), &mut ()).unwrap(),
+            ReadlineResult::Line(expected.as_bytes().to_vec()),
+            "{keys:?}"
+        );
+    }
+}
+
+#[test]
 fn vi_multibyte_character_search_takes_the_whole_character() {
     // The search target is one character, so the bytes of a multibyte
     // character wait for the rest of it and the search matches it.

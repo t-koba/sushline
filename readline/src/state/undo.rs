@@ -100,6 +100,9 @@ impl EditorState {
         self.undo = UndoState::default();
         if let Some(change) = &mut self.vi.vi_insert_change {
             change.undo_depth = 0;
+            change.overwrite_units = 0;
+            change.overwrite_deltas.clear();
+            change.restored.clear();
         }
     }
 
@@ -400,10 +403,28 @@ impl EditorState {
         let entry = self.undo.undo_stack.pop()?;
         // Undoing past an insert session's boundary moves the boundary with
         // the stack, so later session edits still fold from the right place.
-        if let Some(change) = &mut self.vi.vi_insert_change
-            && popped_index < change.undo_depth
-        {
-            change.undo_depth = change.undo_depth.saturating_sub(1);
+        if let Some(change) = &mut self.vi.vi_insert_change {
+            if popped_index < change.undo_depth {
+                change.undo_depth = change.undo_depth.saturating_sub(1);
+            }
+            let mut added = 0;
+            let mut removed = 0;
+            change.overwrite_deltas.retain(|(index, plus, minus)| {
+                if *index == popped_index {
+                    added += *plus;
+                    removed += *minus;
+                    false
+                } else {
+                    true
+                }
+            });
+            change.overwrite_units = change
+                .overwrite_units
+                .saturating_sub(added)
+                .saturating_add(removed);
+            change
+                .restored
+                .retain(|(index, _, _)| *index != popped_index);
         }
         self.undo.vi_put_undo = None;
         // Live undo is range-based: a registered inverse may intentionally
@@ -475,6 +496,9 @@ impl EditorState {
     pub(crate) fn restore_undo_snapshot_lines(&mut self, lines: &[HistoryUndoEntry]) {
         if let Some(change) = &mut self.vi.vi_insert_change {
             change.undo_depth = lines.len();
+            change.overwrite_units = 0;
+            change.overwrite_deltas.clear();
+            change.restored.clear();
         }
         self.undo.vi_put_undo = None;
         self.undo.history_depth = lines.len();

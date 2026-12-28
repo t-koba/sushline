@@ -299,14 +299,41 @@ impl EditorState {
 
     /// Leave vi replace mode; a later backspace keeps its insert-mode behavior.
     pub(crate) fn end_vi_overwrite(&mut self) {
-        if self.overwrite_tracking
-            && let Some(change) = &mut self.vi.vi_insert_change
-        {
-            change.overwrite_units = self.overwrite_steps.iter().map(|step| step.units).sum();
-        }
         self.overwrite_tracking = false;
         self.overwrite_steps.clear();
         self.overwrite_mode = false;
+    }
+
+    fn adjust_vi_overwrite_units(&mut self, units: usize, added: bool) {
+        if units == 0 {
+            return;
+        }
+        let stack_index = self.undo.undo_stack.len();
+        let Some(change) = &mut self.vi.vi_insert_change else {
+            return;
+        };
+        if let Some((_, additions, removals)) = change
+            .overwrite_deltas
+            .iter_mut()
+            .find(|(index, _, _)| *index == stack_index)
+        {
+            if added {
+                *additions += units;
+            } else {
+                *removals += units;
+            }
+        } else {
+            change.overwrite_deltas.push((
+                stack_index,
+                if added { units } else { 0 },
+                if added { 0 } else { units },
+            ));
+        }
+        if added {
+            change.overwrite_units += units;
+        } else {
+            change.overwrite_units = change.overwrite_units.saturating_sub(units);
+        }
     }
 
     pub(crate) fn overwrite_character(&mut self, bytes: &[u8]) {
@@ -332,6 +359,7 @@ impl EditorState {
                 inserted_len: inserted.len(),
                 units: 1,
             });
+            self.adjust_vi_overwrite_units(1, true);
         } else {
             self.remember_overwritten_bytes(end);
         }
@@ -392,6 +420,7 @@ impl EditorState {
                 .restored
                 .push((self.undo.undo_stack.len(), step.start, step.replaced.len()));
         }
+        self.adjust_vi_overwrite_units(step.units, false);
         self.buffer
             .replace_range_bytes(step.start, step.start + step.inserted_len, &step.replaced);
         self.buffer.set_point(step.start);

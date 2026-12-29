@@ -58,8 +58,10 @@
   skips unrelated drafts. Meta-. skips missing arguments on further repeats
   without losing the draft; a negative repeat reverses direction until reversed again.
 - Browsing no longer rewrites unchanged entries. Refetching the current entry
-  keeps live undo history. Undo stops before removing mismatched bytes from
-  recalled edits; live application edits still undo by range.
+  keeps live undo history. Changing a history entry's bytes clears its old undo
+  history, so undo cannot restore text from the replaced line. Undo stops before
+  removing mismatched bytes from recalled edits; live application edits still
+  undo by range.
 
 ## History files
 

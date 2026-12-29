@@ -103,9 +103,9 @@ fn backend_restores_undo_metadata_with_the_original_bytes() {
     assert!(backend.set_line_bytes(0, b"y\xf0".to_vec()));
     let entry = backend.get(0).unwrap();
     assert!(entry.modified);
-    assert_eq!(entry.undo_list.as_slice(), std::slice::from_ref(&undo));
+    assert!(entry.undo_list.is_empty());
 
-    assert!(backend.set_undo_list(0, Vec::new()));
+    assert!(backend.set_undo_list(0, vec![undo.clone()]));
     assert!(backend.restore_line_and_undo(0, original.to_vec(), vec![undo.clone()], false));
     let entry = backend.get(0).unwrap();
     assert_eq!(entry.line_bytes, original);

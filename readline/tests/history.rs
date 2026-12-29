@@ -158,6 +158,32 @@ fn refetching_the_current_entry_keeps_undo_with_the_live_edit() {
 }
 
 #[test]
+fn replaced_history_bytes_do_not_keep_the_old_undo_chain() {
+    for (replace, expected) in [(false, "echo OLD!"), (true, "echo NEW")] {
+        let mut history = History::new();
+        history.push("echo OLD!");
+        history.reset_cursor();
+        let terminal = MemoryTerminal::with_events(vec![
+            TerminalEvent::Bytes(b"\x10\x7f\x0e\r".to_vec()),
+            TerminalEvent::Bytes(b"\x10\x1f\r".to_vec()),
+        ]);
+        let mut editor = Editor::new(Config::default(), terminal, history);
+        assert_eq!(
+            editor.read_line(Prompt::new("> "), &mut ()).unwrap(),
+            ReadlineResult::Line(Vec::new())
+        );
+        if replace {
+            editor.history_mut().replace(0, "echo NEW").unwrap();
+        }
+        assert_eq!(
+            editor.read_line(Prompt::new("> "), &mut ()).unwrap(),
+            ReadlineResult::Line(expected.as_bytes().to_vec()),
+            "replace={replace}"
+        );
+    }
+}
+
+#[test]
 fn undo_stops_at_a_stale_history_edit() {
     let mut history = History::new();
     history.push("old");

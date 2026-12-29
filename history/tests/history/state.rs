@@ -1005,7 +1005,7 @@ fn total_bytes_counts_resident_timestamps() {
 
 #[test]
 fn entry_replacement_preserves_metadata_and_marks_changes() {
-    // set_line_bytes keeps the timestamp and undo list and marks only changed content.
+    // set_line_bytes keeps the timestamp, invalidates stale undo on changed content, and marks edits.
     {
         let mut history = History::new();
         history.push("old timed");
@@ -1020,6 +1020,7 @@ fn entry_replacement_preserves_metadata_and_marks_changes() {
 
         assert!(history.set_line_bytes(0, b"old timed".to_vec()));
         assert!(!history.entries()[0].modified);
+        assert_eq!(history.undo_list(0), Some(undo.as_slice()));
         assert!(history.set_line_bytes(0, b"new timed".to_vec()));
         assert!(history.entries()[0].modified);
         assert_eq!(history.entries()[0].line_bytes, b"new timed");
@@ -1027,7 +1028,7 @@ fn entry_replacement_preserves_metadata_and_marks_changes() {
             history.entries()[0].timestamp.as_deref(),
             Some(b"#1700000000" as &[u8])
         );
-        assert_eq!(history.undo_list(0), Some(undo.as_slice()));
+        assert_eq!(history.undo_list(0), Some([].as_slice()));
         assert!(!history.set_line_bytes(1, b"missing".to_vec()));
     }
     // replace returns the previous entry, preserves its metadata and serializes stamped entries.
@@ -1058,7 +1059,7 @@ fn entry_replacement_preserves_metadata_and_marks_changes() {
             Some(b"#1700000000" as &[u8])
         );
         assert!(history.entries()[0].modified);
-        assert_eq!(history.undo_list(0), Some(undo.as_slice()));
+        assert!(history.undo_list(0).unwrap().is_empty());
 
         let previous = history.replace(1, "new untimed").unwrap();
         assert_eq!(previous.line_bytes, b"old untimed");
@@ -1107,7 +1108,7 @@ fn replace_bytes_preserves_raw_line_metadata_and_cursor() {
         Some(b"#time \xfe" as &[u8])
     );
     assert!(history.entries()[0].modified);
-    assert_eq!(history.undo_list(0), Some(undo.as_slice()));
+    assert!(history.undo_list(0).unwrap().is_empty());
     assert_eq!(history.where_history(), 0);
     assert_eq!(history.current_history().unwrap().line_bytes, b"x\xffy");
     assert!(history.replace_bytes(1, b"missing".to_vec()).is_none());

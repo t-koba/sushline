@@ -151,8 +151,10 @@ pub trait HistoryBackend {
         ignore_case: bool,
     ) -> Option<Vec<u8>>;
 
-    /// Update an entry's line, preserving timestamp and undo metadata. Mark
-    /// it modified only if the line changes. Return `false` out of range.
+    /// Update an entry's line, preserving its timestamp. Changed bytes clear
+    /// stale undo metadata; callers can then install the matching edit chain
+    /// through `set_undo_list`. Mark modified only when bytes change. Return
+    /// `false` out of range.
     fn set_line_bytes(&mut self, index: usize, line: Vec<u8>) -> bool;
 
     /// Replace an entry's undo list (oldest record first) independently of

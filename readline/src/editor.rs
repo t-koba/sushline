@@ -1226,7 +1226,7 @@ where
             self.history
                 .set_line_bytes(index, state.buffer.as_bytes().to_vec());
         }
-        if undo_changed {
+        if line_changed || undo_changed {
             self.history
                 .set_undo_list(index, state.undo_snapshot_lines());
         }

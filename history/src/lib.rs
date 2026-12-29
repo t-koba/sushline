@@ -773,7 +773,8 @@ impl History {
         Some(removed)
     }
 
-    /// Replace an entry's UTF-8 line, preserving its timestamp and undo list and marking it modified.
+    /// Replace an entry's UTF-8 line, preserving its timestamp and marking it modified.
+    /// A changed line invalidates its old undo list; equal bytes keep that list.
     pub fn replace(&mut self, index: usize, line: impl Into<String>) -> Option<HistoryEntry> {
         self.entries.get(index)?;
         self.replace_bytes(index, line.into().into_bytes())
@@ -781,13 +782,19 @@ impl History {
 
     /// Replace an entry's line with raw bytes, returning its previous value.
     ///
-    /// The timestamp, undo list, and positioned cursor are preserved, and the
-    /// replacement is marked modified. Use this when a history line is not
-    /// valid UTF-8; [`Self::replace`] is the text convenience form.
+    /// The timestamp and positioned cursor are preserved, and the replacement
+    /// is marked modified. A changed line clears its old undo list because
+    /// those inverses belong to the previous bytes. Equal bytes keep the list.
+    /// Use this when a history line is not valid UTF-8; [`Self::replace`] is
+    /// the text convenience form.
     pub fn replace_bytes(&mut self, index: usize, line: Vec<u8>) -> Option<HistoryEntry> {
         let entry = self.entries.get_mut(index)?;
         let timestamp = entry.timestamp.clone();
-        let undo_list = entry.undo_list.clone();
+        let undo_list = if entry.line_bytes == line {
+            entry.undo_list.clone()
+        } else {
+            Vec::new()
+        };
         let previous = std::mem::replace(
             entry,
             HistoryEntry {
@@ -841,10 +848,11 @@ impl History {
             .map(|entry| entry.undo_list.as_slice())
     }
 
-    /// Update an entry's line bytes, preserving its timestamp and undo list.
+    /// Update an entry's line bytes while preserving its timestamp.
     ///
-    /// The entry is marked modified only when the bytes actually change, so
-    /// traversing history without editing does not dirty entries.
+    /// Changing the bytes clears the old undo list; callers that own a matching
+    /// edit chain can install it with [`Self::set_undo_list`]. The entry is
+    /// marked modified only when the bytes actually change.
     pub fn set_line_bytes(&mut self, index: usize, line: Vec<u8>) -> bool {
         let Some(entry) = self.entries.get_mut(index) else {
             return false;
@@ -852,6 +860,7 @@ impl History {
         if entry.line_bytes != line {
             self.search_masks[index] = byte_bigram_mask(&line);
             entry.line_bytes = line;
+            entry.undo_list.clear();
             entry.modified = true;
         }
         true

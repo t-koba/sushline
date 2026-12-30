@@ -475,7 +475,11 @@ They apply on raw-mode entry, preserve inherited `SIG_IGN`, and restore only
 changed dispositions on exit. Because termios and signal dispositions are
 process-wide, the built-in backend allows only one active raw-mode session; a
 second entry returns `WouldBlock`. Custom `TerminalIo` implementations own
-their signal policy. An interrupted built-in poll/read without a caught event yields
+their signal policy. The built-in backend retains each distinct pending signal
+kind separately and drains them one at a time; repeated instances of one kind
+can coalesce. Raw-mode release captures pending SIGINT for its existing
+redelivery path, while other pending kinds remain available after re-entry. An
+interrupted built-in poll/read without a caught event yields
 `TerminalEvent::Wakeup` so the editor can recheck `Hooks::check_signals`.
 
 During an active `read_line`, Sushline may translate terminal and signal events

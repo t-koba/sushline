@@ -282,7 +282,10 @@ fn failed_raw_entry_preserves_prior_disposition() {
 #[cfg(unix)]
 mod terminal_signal_options {
     use super::termios_equal;
-    use readline::{Terminal, TerminalEvent, TerminalIo, TerminalSize};
+    use readline::{
+        Config, Editor, History, HookEditor, Hooks, Prompt, ReadOptions, ReadlineResult,
+        SigintPolicy, StartupEditor, Terminal, TerminalEvent, TerminalIo, TerminalSize,
+    };
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     use std::process::{Command, Stdio};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -293,6 +296,8 @@ mod terminal_signal_options {
     const RESIZE_SIZE_PROBE_ENV: &str = "SUSHLINE_SIGWINCH_SIZE_PROBE";
     const CONTROLLING_TTY_SIZE_PROBE_ENV: &str = "SUSHLINE_CONTROLLING_TTY_SIZE_PROBE";
     const DROP_RESTORE_PROBE_ENV: &str = "SUSHLINE_DROP_RESTORE_PROBE";
+    const DISTINCT_SIGNAL_PROBE_ENV: &str = "SUSHLINE_DISTINCT_SIGNAL_PROBE";
+    const INTERRUPTED_PENDING_PROBE_ENV: &str = "SUSHLINE_INTERRUPTED_PENDING_PROBE";
     const RESIZE_TEST_ROWS: u16 = 31;
     const RESIZE_TEST_COLUMNS: u16 = 97;
     const SIGNALS: [i32; 9] = [
@@ -313,6 +318,8 @@ mod terminal_signal_options {
     static WINCH_SIGINFO_INFO_SIGNAL: AtomicUsize = AtomicUsize::new(0);
     static WINCH_SIGINFO_HAS_CONTEXT: AtomicBool = AtomicBool::new(false);
     static WINCH_SIGINFO_MASK_BLOCKED: AtomicBool = AtomicBool::new(false);
+    static INTERRUPTED_SIGINT_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static INTERRUPTED_SIGTERM_CALLS: AtomicUsize = AtomicUsize::new(0);
 
     extern "C" fn application_handler(signal: i32) {
         if signal == libc::SIGWINCH {
@@ -348,6 +355,14 @@ mod terminal_signal_options {
     }
 
     extern "C" fn replacement_handler(_: i32) {}
+
+    extern "C" fn interrupted_pending_handler(signal: i32) {
+        match signal {
+            libc::SIGINT => INTERRUPTED_SIGINT_CALLS.fetch_add(1, Ordering::SeqCst),
+            libc::SIGTERM => INTERRUPTED_SIGTERM_CALLS.fetch_add(1, Ordering::SeqCst),
+            _ => 0,
+        };
+    }
 
     fn current_action(signal: i32) -> libc::sigaction {
         unsafe {
@@ -936,6 +951,126 @@ mod terminal_signal_options {
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
+    }
+
+    #[test]
+    fn interrupted_read_redelivers_other_pending_signals() {
+        let output = run_pty_probe(
+            "terminal_signal_options::interrupted_pending_signal_child_probe",
+            INTERRUPTED_PENDING_PROBE_ENV,
+        );
+        assert!(
+            output.status.success(),
+            "interrupted pending-signal probe failed: {:?}\n{}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn interrupted_pending_signal_child_probe() {
+        if std::env::var(INTERRUPTED_PENDING_PROBE_ENV).as_deref() != Ok("1") {
+            return;
+        }
+
+        unsafe {
+            let mut unblocked: libc::sigset_t = std::mem::zeroed();
+            assert_eq!(libc::sigemptyset(&mut unblocked), 0);
+            assert_eq!(libc::sigaddset(&mut unblocked, libc::SIGINT), 0);
+            assert_eq!(libc::sigaddset(&mut unblocked, libc::SIGTERM), 0);
+            assert_eq!(
+                libc::pthread_sigmask(libc::SIG_UNBLOCK, &unblocked, std::ptr::null_mut()),
+                0
+            );
+        }
+        let handler = interrupted_pending_handler as *const () as usize;
+        set_action(libc::SIGINT, handler);
+        set_action(libc::SIGTERM, handler);
+        INTERRUPTED_SIGINT_CALLS.store(0, Ordering::SeqCst);
+        INTERRUPTED_SIGTERM_CALLS.store(0, Ordering::SeqCst);
+
+        struct SignalHook {
+            reported: bool,
+        }
+        impl Hooks for SignalHook {
+            fn pre_input(&mut self, _editor: &mut StartupEditor<'_>) {
+                assert_eq!(unsafe { libc::raise(libc::SIGTERM) }, 0);
+                assert_eq!(unsafe { libc::raise(libc::SIGINT) }, 0);
+            }
+
+            fn check_signals(&mut self, _editor: &mut HookEditor<'_>) -> Option<i32> {
+                (!std::mem::replace(&mut self.reported, true)).then_some(libc::SIGINT)
+            }
+        }
+
+        let mut editor = Editor::new(Config::default(), Terminal::new(), History::new());
+        editor.set_sigint_policy(SigintPolicy::Interrupted);
+        let result = editor
+            .read_line_with(
+                Prompt::new("> "),
+                ReadOptions::default().with_timeout(Duration::from_secs(3)),
+                &mut SignalHook { reported: false },
+            )
+            .unwrap();
+        assert_eq!(result, ReadlineResult::Interrupted);
+        assert_eq!(INTERRUPTED_SIGINT_CALLS.load(Ordering::SeqCst), 1);
+        assert_eq!(INTERRUPTED_SIGTERM_CALLS.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            current_action(libc::SIGINT).sa_sigaction,
+            handler,
+            "SIGINT disposition must be restored"
+        );
+        assert_eq!(
+            current_action(libc::SIGTERM).sa_sigaction,
+            handler,
+            "SIGTERM disposition must be restored"
+        );
+    }
+
+    #[test]
+    fn distinct_pending_signals_survive_terminal_restore() {
+        let output = run_pty_probe(
+            "terminal_signal_options::distinct_signal_child_probe",
+            DISTINCT_SIGNAL_PROBE_ENV,
+        );
+        assert!(
+            output.status.success(),
+            "distinct signal probe failed: {:?}\n{}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn distinct_signal_child_probe() {
+        if std::env::var(DISTINCT_SIGNAL_PROBE_ENV).as_deref() != Ok("1") {
+            return;
+        }
+        set_action(libc::SIGTERM, libc::SIG_DFL);
+        set_action(libc::SIGALRM, libc::SIG_DFL);
+        let mut terminal = Terminal::new();
+        terminal.enter_raw_mode().unwrap();
+        assert_eq!(unsafe { libc::raise(libc::SIGTERM) }, 0);
+        assert_eq!(unsafe { libc::raise(libc::SIGALRM) }, 0);
+
+        let mut received = vec![match terminal.read_event(Some(Duration::ZERO)).unwrap() {
+            TerminalEvent::Signal(signal) => signal,
+            event => panic!("expected a pending signal, got {event:?}"),
+        }];
+        terminal.restore_mode().unwrap();
+        terminal.enter_raw_mode().unwrap();
+        received.push(match terminal.read_event(Some(Duration::ZERO)).unwrap() {
+            TerminalEvent::Signal(signal) => signal,
+            event => panic!("expected the other pending signal after re-entry, got {event:?}"),
+        });
+        terminal.restore_mode().unwrap();
+
+        received.sort_unstable();
+        let mut expected = [libc::SIGTERM, libc::SIGALRM];
+        expected.sort_unstable();
+        assert_eq!(received, expected);
     }
 }
 

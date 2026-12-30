@@ -40,6 +40,7 @@ where
         unsafe {
             libc::raise(signal);
         }
+        self.terminal.acknowledge_signal(signal);
         #[cfg(not(unix))]
         let _ = state;
         #[cfg(not(unix))]

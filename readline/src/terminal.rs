@@ -104,10 +104,12 @@ pub enum TerminalEvent {
     },
     /// A process signal represented by its platform signal number. The built-in
     /// Unix backend reports caught signals this way, except `SIGWINCH`, which
-    /// includes resize dimensions in [`TerminalEvent::SignalResize`]. On
-    /// targets without Unix or Windows signal constants, the editor cannot
-    /// identify a `Signal` as SIGINT; use input byte `0x03` for the portable
-    /// SIGINT policy.
+    /// includes resize dimensions in [`TerminalEvent::SignalResize`]. It retains
+    /// distinct pending signal kinds across temporary terminal restoration,
+    /// though repeated instances of one signal may coalesce. On targets without
+    /// Unix or Windows signal constants, the editor cannot identify a `Signal`
+    /// as SIGINT; use input
+    /// byte `0x03` for the portable SIGINT policy.
     Signal(i32),
     /// The requested finite wait expired without another event. This prompts
     /// the editor to check its timers; it does not itself expire a deadline.
@@ -213,6 +215,22 @@ pub trait TerminalIo {
     /// either policy result; `Terminal::set_reraise_sigint_default(false)`
     /// opts out for `SIG_DFL` only. `SIG_IGN` stays ignored.
     fn reraise_caught_sigint(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+    /// Discards a duplicate caught event while handling that signal.
+    ///
+    /// The editor calls this after restoring terminal mode and before
+    /// re-delivering a signal reported by a hook or by `read_event`. A backend
+    /// that retained the same event during restoration can acknowledge it
+    /// here; unrelated pending events must remain available.
+    fn acknowledge_signal(&mut self, _signal: i32) {}
+    /// Re-delivers caught signals that remain when terminal ownership ends.
+    ///
+    /// The editor calls this after successful mode restoration at read cleanup
+    /// or suspension. The default is a no-op for backends that do not retain
+    /// caught signals. Implementations must not re-deliver while raw mode is
+    /// active.
+    fn redeliver_pending_signals(&mut self) -> io::Result<()> {
         Ok(())
     }
     /// Reads the next terminal event, waiting up to `timeout` for one.
@@ -367,6 +385,9 @@ pub struct Terminal {
     /// waits here for the next read.
     #[cfg(unix)]
     pending: Vec<u8>,
+    /// Signals collected when this terminal temporarily releases raw mode.
+    #[cfg(unix)]
+    pending_signals: [bool; READLINE_SIGNALS.len()],
     #[cfg(unix)]
     saved_termios: Option<libc::termios>,
     #[cfg(unix)]
@@ -405,6 +426,8 @@ impl Terminal {
             meta_key_mode_enabled: false,
             #[cfg(unix)]
             pending: Vec::new(),
+            #[cfg(unix)]
+            pending_signals: [false; READLINE_SIGNALS.len()],
             #[cfg(unix)]
             saved_termios: None,
             #[cfg(unix)]
@@ -464,8 +487,10 @@ impl Terminal {
     /// This is built-in `Terminal` policy, not policy for custom [`TerminalIo`]
     /// implementations. After restoring terminal mode and signal dispositions,
     /// the built-in terminal re-delivers a caught `SIGINT` once to the saved
-    /// caller handler or, by default, `SIG_DFL`. Fatal redelivery prevents either
-    /// [`SigintPolicy`] result; `set_reraise_sigint_default(false)` opts
+    /// caller handler or, by default, `SIG_DFL`. Other caught signals still
+    /// pending at final cleanup are re-delivered to their saved dispositions.
+    /// Fatal SIGINT redelivery prevents either [`SigintPolicy`] result;
+    /// `set_reraise_sigint_default(false)` opts
     /// out for `SIG_DFL`. Otherwise the read follows the editor's policy
     /// (continuation by default). With a simple caller handler, the measured
     /// direct GNU Readline 8.3 fixture invokes that handler once and continues
@@ -510,11 +535,21 @@ impl Drop for Terminal {
         #[cfg(unix)]
         {
             let _ = self.set_meta_key_enabled(false);
-            // A live owner can retry a failed restore, but destruction cannot.
-            // Release the process-global lease and handlers even when the
-            // terminal itself could not be restored.
-            if self.restore_mode().is_err() {
-                self.release_raw_lease();
+            let restored = if self.raw {
+                // A live owner can retry a failed restore, but destruction cannot.
+                // Release the process-global lease and handlers even when the
+                // terminal itself could not be restored.
+                if self.restore_mode().is_err() {
+                    self.release_raw_lease();
+                    false
+                } else {
+                    true
+                }
+            } else {
+                true
+            };
+            if restored {
+                let _ = self.redeliver_pending_signals();
             }
         }
         #[cfg(not(unix))]
@@ -526,17 +561,30 @@ impl Drop for Terminal {
 
 impl Terminal {
     #[cfg(unix)]
+    fn take_pending_signal(&mut self) -> Option<libc::c_int> {
+        READLINE_SIGNALS
+            .iter()
+            .copied()
+            .zip(self.pending_signals.iter_mut())
+            .find_map(|(signal, pending)| std::mem::take(pending).then_some(signal))
+    }
+
+    #[cfg(unix)]
     fn release_raw_lease(&mut self) {
         if !self.raw {
             return;
         }
         restore_signal_handlers();
-        // A hook may report the caught SIGINT before read_event has consumed
-        // it. Retain it for re-delivery, but not as a second terminal event on
-        // the continuing read.
-        self.caught_sigint |= READLINE_SIGNAL_RECEIVED
-            .compare_exchange(libc::SIGINT, 0, Ordering::SeqCst, Ordering::SeqCst)
-            .is_ok();
+        // Keep every distinct signal with this terminal before releasing the
+        // process-wide lease. A continuing read can then report them after
+        // re-entry; final cleanup can re-deliver any that were not consumed.
+        for (pending, received) in self
+            .pending_signals
+            .iter_mut()
+            .zip(READLINE_SIGNALS_RECEIVED.iter())
+        {
+            *pending |= received.swap(false, Ordering::SeqCst);
+        }
         self.raw = false;
         RAW_TERMINAL_ACTIVE.store(false, Ordering::SeqCst);
     }
@@ -652,7 +700,11 @@ impl TerminalIo for Terminal {
 
     fn reraise_caught_sigint(&mut self) -> io::Result<()> {
         #[cfg(unix)]
-        if !self.raw && std::mem::take(&mut self.caught_sigint) {
+        if !self.raw {
+            self.caught_sigint |= std::mem::take(&mut self.pending_signals[SIGINT_SIGNAL_INDEX]);
+            if !std::mem::take(&mut self.caught_sigint) {
+                return Ok(());
+            }
             let mut redeliver = self.caller_sigint_handler;
             if self.reraise_sigint_default && !redeliver {
                 let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
@@ -670,9 +722,54 @@ impl TerminalIo for Terminal {
         Ok(())
     }
 
+    fn acknowledge_signal(&mut self, signal: i32) {
+        #[cfg(unix)]
+        if let Some(index) = READLINE_SIGNALS
+            .iter()
+            .position(|&handled| handled == signal)
+        {
+            self.pending_signals[index] = false;
+        }
+        #[cfg(not(unix))]
+        let _ = signal;
+    }
+
+    fn redeliver_pending_signals(&mut self) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            if self.raw {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "cannot re-deliver signals while terminal mode is active",
+                ));
+            }
+            let mut first_error = self.reraise_caught_sigint().err();
+            for (index, signal) in READLINE_SIGNALS.iter().copied().enumerate() {
+                if index == SIGINT_SIGNAL_INDEX || !std::mem::take(&mut self.pending_signals[index])
+                {
+                    continue;
+                }
+                if unsafe { libc::raise(signal) } != 0 && first_error.is_none() {
+                    first_error = Some(io::Error::last_os_error());
+                }
+            }
+            first_error.map_or(Ok(()), Err)
+        }
+        #[cfg(not(unix))]
+        {
+            Ok(())
+        }
+    }
+
     fn read_event(&mut self, timeout: Option<Duration>) -> io::Result<TerminalEvent> {
         #[cfg(unix)]
         {
+            if let Some(signal) = self.take_pending_signal() {
+                if signal == libc::SIGINT {
+                    self.caught_sigint = true;
+                }
+                return Ok(TerminalEvent::Signal(signal));
+            }
             if !self.pending.is_empty() {
                 return Ok(TerminalEvent::Bytes(std::mem::take(&mut self.pending)));
             }
@@ -937,9 +1034,32 @@ fn restore_readline_mode(saved: &mut Option<libc::termios>) -> io::Result<()> {
 }
 
 #[cfg(unix)]
-static SIGWINCH_RECEIVED: AtomicBool = AtomicBool::new(false);
+const READLINE_SIGNALS: [libc::c_int; 8] = [
+    libc::SIGINT,
+    libc::SIGQUIT,
+    libc::SIGTERM,
+    libc::SIGHUP,
+    libc::SIGALRM,
+    libc::SIGTSTP,
+    libc::SIGTTIN,
+    libc::SIGTTOU,
+];
 #[cfg(unix)]
-static READLINE_SIGNAL_RECEIVED: AtomicI32 = AtomicI32::new(0);
+const SIGINT_SIGNAL_INDEX: usize = 0; // SIGINT is first in READLINE_SIGNALS.
+#[cfg(unix)]
+static SIGWINCH_RECEIVED: AtomicBool = AtomicBool::new(false);
+// One slot per signal coalesces repeats without losing distinct signal kinds.
+#[cfg(unix)]
+static READLINE_SIGNALS_RECEIVED: [AtomicBool; 8] = [
+    AtomicBool::new(false),
+    AtomicBool::new(false),
+    AtomicBool::new(false),
+    AtomicBool::new(false),
+    AtomicBool::new(false),
+    AtomicBool::new(false),
+    AtomicBool::new(false),
+    AtomicBool::new(false),
+];
 #[cfg(unix)]
 static RAW_TERMINAL_ACTIVE: AtomicBool = AtomicBool::new(false);
 #[cfg(unix)]
@@ -1102,21 +1222,14 @@ unsafe fn call_saved_signal_action(
 
 #[cfg(unix)]
 extern "C" fn handle_readline_signal(signal: libc::c_int) {
-    READLINE_SIGNAL_RECEIVED.store(signal, Ordering::SeqCst);
+    for (index, handled_signal) in READLINE_SIGNALS.iter().copied().enumerate() {
+        if handled_signal == signal {
+            READLINE_SIGNALS_RECEIVED[index].store(true, Ordering::SeqCst);
+            break;
+        }
+    }
     notify_signal_wake();
 }
-
-#[cfg(unix)]
-const READLINE_SIGNALS: [libc::c_int; 8] = [
-    libc::SIGINT,
-    libc::SIGQUIT,
-    libc::SIGTERM,
-    libc::SIGHUP,
-    libc::SIGALRM,
-    libc::SIGTSTP,
-    libc::SIGTTIN,
-    libc::SIGTTOU,
-];
 
 #[cfg(unix)]
 fn install_signal_handlers(catch_signals: bool, catch_sigwinch: bool) -> bool {
@@ -1428,10 +1541,14 @@ fn read_error_event(err: io::Error, display_stream: DisplayStream) -> io::Result
 
 #[cfg(unix)]
 fn pending_signal_event() -> Option<TerminalEvent> {
-    match READLINE_SIGNAL_RECEIVED.swap(0, Ordering::SeqCst) {
-        0 => None,
-        signal => Some(TerminalEvent::Signal(signal)),
-    }
+    READLINE_SIGNALS
+        .iter()
+        .zip(READLINE_SIGNALS_RECEIVED.iter())
+        .find_map(|(&signal, pending)| {
+            pending
+                .swap(false, Ordering::SeqCst)
+                .then_some(TerminalEvent::Signal(signal))
+        })
 }
 
 #[cfg(unix)]

@@ -72,6 +72,13 @@
   and Windows, append and truncation recheck the locked file before writing.
   Unix appends honor the umask and preserve existing permissions.
 
+## Terminal signals
+
+- Unix terminal reads retain distinct pending signals across temporary
+  raw-mode restoration and re-entry, and re-deliver any unconsumed caught
+  signals to their saved dispositions when the read ends. Repeated instances
+  of one standard signal can coalesce.
+
 ## Completion and large inputs
 
 - Dynamic completion skips entries removed by hooks. A NUL in a hook’s sort

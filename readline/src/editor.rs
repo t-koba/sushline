@@ -685,7 +685,8 @@ where
         self.load_inputrc_file_with_state(&path, state)
     }
 
-    /// Cleanup after signal.
+    /// Restores terminal modes and re-delivers any caught signals left pending
+    /// when a read ends or suspends terminal ownership.
     pub fn cleanup_after_signal(&mut self) -> Result<(), ReadlineError> {
         let _ = self.set_bracketed_paste_mode_requested(false);
         if self.meta_key_mode_requested {
@@ -698,7 +699,10 @@ where
             let _ = self.set_keypad_mode_requested(false);
             let _ = self.terminal.flush();
         }
-        self.terminal.restore_mode().map_err(ReadlineError::Io)
+        self.terminal.restore_mode().map_err(ReadlineError::Io)?;
+        self.terminal
+            .redeliver_pending_signals()
+            .map_err(ReadlineError::Io)
     }
 
     fn set_meta_key_mode_requested(&mut self, enabled: bool) -> io::Result<()> {

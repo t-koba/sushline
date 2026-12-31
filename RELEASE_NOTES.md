@@ -74,10 +74,10 @@
 
 ## Terminal signals
 
-- Unix terminal reads retain distinct pending signals across temporary
-  raw-mode restoration and re-entry, and re-deliver any unconsumed caught
-  signals to their saved dispositions when the read ends. Repeated instances
-  of one standard signal can coalesce.
+- Unix terminal signal events stay with their owning terminal through mode
+  restoration, re-entry and saved-handler delivery. Another built-in terminal
+  cannot consume them in between, and pending resize notifications stay with
+  the terminal that caught them. Repeated signals of one kind can coalesce.
 
 ## Completion and large inputs
 

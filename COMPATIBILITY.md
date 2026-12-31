@@ -548,8 +548,12 @@ to `rl_echo_signal_char` under `echo-control-characters`. It runs before handlin
 becomes `TerminalEvent::SignalResize` after chaining the saved action; handling invokes the hook once before
 applying dimensions. A direct-library probe recorded one hook call per controlled signal; saved action chains
 once with explicit mask, `SIG_IGN` preserved, resize not re-raised. A bounded PTY probe saw one `SIGINT` (2),
-zero hook calls over five idle ticks; after `rl_done`, `readline()` returned a non-null empty line; that setup only. Ordinary `TerminalEvent::Resize` (including Windows
-console buffer notifications) never invokes signal hooks. Sushline passes `&mut HookEditor` after the signal
+zero hook calls over five idle ticks; after `rl_done`, `readline()` returned a non-null empty line; that setup only.
+The built-in Unix terminal retains its process-wide lease through pending and in-flight signal delivery, so
+another terminal cannot drain its wake channel or replace saved dispositions before the event is acknowledged
+or cleanup re-delivers it. A pending `SIGWINCH` resize stays with the terminal that caught it across mode
+restoration. Ordinary `TerminalEvent::Resize` (including Windows console buffer notifications) never invokes
+signal hooks. Sushline passes `&mut HookEditor` after the signal
 number and replays queued changes synchronously before handling, even on replay failure.
 
 Interrupt display follows `echo-control-characters` (default `on`): visible `^C` only when `on`;

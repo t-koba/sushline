@@ -35,6 +35,7 @@ where
             self.reset_after_signal()?;
             return Ok(None);
         }
+        self.terminal.prepare_signal_redelivery(signal);
         self.terminal.restore_mode()?;
         #[cfg(unix)]
         unsafe {

@@ -297,6 +297,9 @@ mod terminal_signal_options {
     const CONTROLLING_TTY_SIZE_PROBE_ENV: &str = "SUSHLINE_CONTROLLING_TTY_SIZE_PROBE";
     const DROP_RESTORE_PROBE_ENV: &str = "SUSHLINE_DROP_RESTORE_PROBE";
     const DISTINCT_SIGNAL_PROBE_ENV: &str = "SUSHLINE_DISTINCT_SIGNAL_PROBE";
+    const PENDING_SIGNAL_OWNERSHIP_PROBE_ENV: &str = "SUSHLINE_PENDING_SIGNAL_OWNERSHIP_PROBE";
+    const DELIVERED_SIGNAL_OWNERSHIP_PROBE_ENV: &str = "SUSHLINE_DELIVERED_SIGNAL_OWNERSHIP_PROBE";
+    const RESIZE_OWNERSHIP_PROBE_ENV: &str = "SUSHLINE_RESIZE_OWNERSHIP_PROBE";
     const INTERRUPTED_PENDING_PROBE_ENV: &str = "SUSHLINE_INTERRUPTED_PENDING_PROBE";
     const RESIZE_TEST_ROWS: u16 = 31;
     const RESIZE_TEST_COLUMNS: u16 = 97;
@@ -699,8 +702,10 @@ mod terminal_signal_options {
             first.read_event(Some(Duration::ZERO)).unwrap(),
             TerminalEvent::Signal(libc::SIGTERM)
         );
+        first.prepare_signal_redelivery(libc::SIGTERM);
         first.restore_mode().unwrap();
         assert_same_action(libc::SIGTERM, &original_term);
+        first.redeliver_pending_signals().unwrap();
 
         let mut later = Terminal::new();
         later.set_catch_signals(false);
@@ -1029,6 +1034,224 @@ mod terminal_signal_options {
     }
 
     #[test]
+    fn pending_signal_ownership_survives_restore_before_second_terminal_entry() {
+        let output = run_pty_probe(
+            "terminal_signal_options::pending_signal_ownership_child_probe",
+            PENDING_SIGNAL_OWNERSHIP_PROBE_ENV,
+        );
+        assert!(
+            output.status.success(),
+            "pending-signal ownership probe failed: {:?}\n{}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn pending_signal_ownership_child_probe() {
+        if std::env::var(PENDING_SIGNAL_OWNERSHIP_PROBE_ENV).as_deref() != Ok("1") {
+            return;
+        }
+        unsafe {
+            let mut unblocked: libc::sigset_t = std::mem::zeroed();
+            assert_eq!(libc::sigemptyset(&mut unblocked), 0);
+            assert_eq!(libc::sigaddset(&mut unblocked, libc::SIGTERM), 0);
+            assert_eq!(
+                libc::pthread_sigmask(libc::SIG_UNBLOCK, &unblocked, std::ptr::null_mut()),
+                0
+            );
+        }
+        let handler = interrupted_pending_handler as *const () as usize;
+        set_action(libc::SIGTERM, handler);
+        INTERRUPTED_SIGTERM_CALLS.store(0, Ordering::SeqCst);
+
+        let mut first = Terminal::new();
+        first.enter_raw_mode().unwrap();
+        assert_eq!(unsafe { libc::raise(libc::SIGTERM) }, 0);
+        first.restore_mode().unwrap();
+        assert_eq!(current_action(libc::SIGTERM).sa_sigaction, handler);
+
+        let mut second = Terminal::new();
+        match second.enter_raw_mode() {
+            Err(error) => {
+                assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+                drop(first);
+                assert_eq!(
+                    INTERRUPTED_SIGTERM_CALLS.load(Ordering::SeqCst),
+                    1,
+                    "the saved application action must receive the pending signal before another terminal enters"
+                );
+                second.enter_raw_mode().unwrap();
+                assert_eq!(
+                    second.read_event(Some(Duration::ZERO)).unwrap(),
+                    TerminalEvent::Timeout,
+                    "the first terminal's signal must not be captured by the next terminal"
+                );
+            }
+            Ok(()) => {
+                assert_eq!(
+                    INTERRUPTED_SIGTERM_CALLS.load(Ordering::SeqCst),
+                    1,
+                    "a competing terminal entered before the restored terminal drained its pending signal"
+                );
+                drop(first);
+                assert_eq!(
+                    second.read_event(Some(Duration::ZERO)).unwrap(),
+                    TerminalEvent::Timeout,
+                    "the first terminal's signal must not be captured by the next terminal"
+                );
+            }
+        }
+        second.restore_mode().unwrap();
+        assert_eq!(INTERRUPTED_SIGTERM_CALLS.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn delivered_signal_stays_owned_through_restore_and_acknowledgement() {
+        let output = run_pty_probe(
+            "terminal_signal_options::delivered_signal_ownership_child_probe",
+            DELIVERED_SIGNAL_OWNERSHIP_PROBE_ENV,
+        );
+        assert!(
+            output.status.success(),
+            "delivered-signal ownership probe failed: {:?}\n{}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn delivered_signal_ownership_child_probe() {
+        if std::env::var(DELIVERED_SIGNAL_OWNERSHIP_PROBE_ENV).as_deref() != Ok("1") {
+            return;
+        }
+        unsafe {
+            let mut unblocked: libc::sigset_t = std::mem::zeroed();
+            assert_eq!(libc::sigemptyset(&mut unblocked), 0);
+            assert_eq!(libc::sigaddset(&mut unblocked, libc::SIGTERM), 0);
+            assert_eq!(
+                libc::pthread_sigmask(libc::SIG_UNBLOCK, &unblocked, std::ptr::null_mut()),
+                0
+            );
+        }
+        let handler = interrupted_pending_handler as *const () as usize;
+        set_action(libc::SIGTERM, handler);
+        INTERRUPTED_SIGTERM_CALLS.store(0, Ordering::SeqCst);
+
+        let mut first = Terminal::new();
+        first.enter_raw_mode().unwrap();
+        assert_eq!(unsafe { libc::raise(libc::SIGTERM) }, 0);
+        let mut second = Terminal::new();
+        assert_eq!(
+            second.enter_raw_mode().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        assert_eq!(
+            second.read_event(Some(Duration::ZERO)).unwrap(),
+            TerminalEvent::Timeout,
+            "a terminal that failed entry must not drain the owner's signal channel"
+        );
+        assert_eq!(
+            first.read_event(Some(Duration::ZERO)).unwrap(),
+            TerminalEvent::Signal(libc::SIGTERM)
+        );
+        first.restore_mode().unwrap();
+        assert_eq!(current_action(libc::SIGTERM).sa_sigaction, handler);
+        assert_eq!(
+            second.enter_raw_mode().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock,
+            "the event remains owned until the editor invokes and acknowledges its saved action"
+        );
+        assert_eq!(unsafe { libc::raise(libc::SIGTERM) }, 0);
+        assert_eq!(INTERRUPTED_SIGTERM_CALLS.load(Ordering::SeqCst), 1);
+        first.acknowledge_signal(libc::SIGTERM);
+        first.enter_raw_mode().unwrap();
+        first.restore_mode().unwrap();
+        second.enter_raw_mode().unwrap();
+        assert_eq!(
+            second.read_event(Some(Duration::ZERO)).unwrap(),
+            TerminalEvent::Timeout,
+            "the acknowledged event must not leak into the next terminal"
+        );
+        second.restore_mode().unwrap();
+        assert_eq!(INTERRUPTED_SIGTERM_CALLS.load(Ordering::SeqCst), 1);
+
+        first.enter_raw_mode().unwrap();
+        first.prepare_signal_redelivery(libc::SIGTERM);
+        first.restore_mode().unwrap();
+        assert_eq!(
+            second.enter_raw_mode().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock,
+            "a hook-reported signal must also retain the owning terminal lease"
+        );
+        assert_eq!(unsafe { libc::raise(libc::SIGTERM) }, 0);
+        assert_eq!(INTERRUPTED_SIGTERM_CALLS.load(Ordering::SeqCst), 2);
+        first.acknowledge_signal(libc::SIGTERM);
+        first.enter_raw_mode().unwrap();
+        first.restore_mode().unwrap();
+        second.enter_raw_mode().unwrap();
+        second.restore_mode().unwrap();
+        assert_eq!(INTERRUPTED_SIGTERM_CALLS.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn pending_sigwinch_stays_with_its_terminal_across_restore() {
+        let output = run_pty_probe(
+            "terminal_signal_options::resize_ownership_child_probe",
+            RESIZE_OWNERSHIP_PROBE_ENV,
+        );
+        assert!(
+            output.status.success(),
+            "resize ownership probe failed: {:?}\n{}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn resize_ownership_child_probe() {
+        if std::env::var(RESIZE_OWNERSHIP_PROBE_ENV).as_deref() != Ok("1") {
+            return;
+        }
+        set_action(libc::SIGWINCH, application_handler as *const () as usize);
+        WINCH_CALLS.store(0, Ordering::SeqCst);
+
+        let mut first = Terminal::new();
+        first.enter_raw_mode().unwrap();
+        assert_eq!(unsafe { libc::raise(libc::SIGWINCH) }, 0);
+        assert_eq!(WINCH_CALLS.load(Ordering::SeqCst), 1);
+        first.restore_mode().unwrap();
+
+        let mut second = Terminal::new();
+        second.set_catch_signals(false);
+        second.set_catch_sigwinch(false);
+        second.enter_raw_mode().unwrap();
+        assert_eq!(
+            second.read_event(Some(Duration::ZERO)).unwrap(),
+            TerminalEvent::Timeout,
+            "a resize caught by the first terminal must not be delivered to the second"
+        );
+        second.restore_mode().unwrap();
+
+        first.enter_raw_mode().unwrap();
+        assert_eq!(
+            first.read_event(Some(Duration::ZERO)).unwrap(),
+            TerminalEvent::SignalResize {
+                signal: libc::SIGWINCH,
+                size: TerminalSize {
+                    columns: 80,
+                    rows: 24,
+                },
+            }
+        );
+        first.restore_mode().unwrap();
+        assert_eq!(WINCH_CALLS.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
     fn distinct_pending_signals_survive_terminal_restore() {
         let output = run_pty_probe(
             "terminal_signal_options::distinct_signal_child_probe",
@@ -1048,23 +1271,30 @@ mod terminal_signal_options {
         if std::env::var(DISTINCT_SIGNAL_PROBE_ENV).as_deref() != Ok("1") {
             return;
         }
-        set_action(libc::SIGTERM, libc::SIG_DFL);
-        set_action(libc::SIGALRM, libc::SIG_DFL);
+        set_action(libc::SIGTERM, application_handler as *const () as usize);
+        set_action(libc::SIGALRM, application_handler as *const () as usize);
         let mut terminal = Terminal::new();
         terminal.enter_raw_mode().unwrap();
         assert_eq!(unsafe { libc::raise(libc::SIGTERM) }, 0);
         assert_eq!(unsafe { libc::raise(libc::SIGALRM) }, 0);
 
-        let mut received = vec![match terminal.read_event(Some(Duration::ZERO)).unwrap() {
+        let first = match terminal.read_event(Some(Duration::ZERO)).unwrap() {
             TerminalEvent::Signal(signal) => signal,
             event => panic!("expected a pending signal, got {event:?}"),
-        }];
+        };
+        let mut received = vec![first];
         terminal.restore_mode().unwrap();
+        assert_eq!(unsafe { libc::raise(first) }, 0);
+        terminal.acknowledge_signal(first);
         terminal.enter_raw_mode().unwrap();
-        received.push(match terminal.read_event(Some(Duration::ZERO)).unwrap() {
+        let second = match terminal.read_event(Some(Duration::ZERO)).unwrap() {
             TerminalEvent::Signal(signal) => signal,
             event => panic!("expected the other pending signal after re-entry, got {event:?}"),
-        });
+        };
+        received.push(second);
+        terminal.restore_mode().unwrap();
+        assert_eq!(unsafe { libc::raise(second) }, 0);
+        terminal.acknowledge_signal(second);
         terminal.restore_mode().unwrap();
 
         received.sort_unstable();

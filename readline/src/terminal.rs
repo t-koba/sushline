@@ -204,6 +204,10 @@ pub trait TerminalIo {
     /// they arrive.
     fn enter_raw_mode(&mut self) -> io::Result<()>;
     /// Restores the previous terminal mode.
+    ///
+    /// The built-in Unix [`Terminal`] can keep its process-wide lease after
+    /// restoration while caught signal events remain pending or in flight, so
+    /// another terminal may return `WouldBlock` until the owner completes cleanup.
     fn restore_mode(&mut self) -> io::Result<()>;
     /// Re-delivers a caught SIGINT after [`Self::restore_mode`].
     ///
@@ -217,12 +221,17 @@ pub trait TerminalIo {
     fn reraise_caught_sigint(&mut self) -> io::Result<()> {
         Ok(())
     }
-    /// Discards a duplicate caught event while handling that signal.
+    /// Keeps an owned signal event with this terminal until its saved action runs.
     ///
-    /// The editor calls this after restoring terminal mode and before
-    /// re-delivering a signal reported by a hook or by `read_event`. A backend
-    /// that retained the same event during restoration can acknowledge it
-    /// here; unrelated pending events must remain available.
+    /// The editor calls this before restoring terminal mode and re-delivering a
+    /// non-SIGINT signal reported by a hook or by `read_event`. The default is
+    /// a no-op for backends that do not own process-wide signal dispositions.
+    fn prepare_signal_redelivery(&mut self, _signal: i32) {}
+    /// Discards a duplicate caught event after handling that signal.
+    ///
+    /// The editor calls this after restoring terminal mode and invoking the
+    /// saved action. A backend that retained the same event during restoration
+    /// can acknowledge it here; unrelated pending events must remain available.
     fn acknowledge_signal(&mut self, _signal: i32) {}
     /// Re-delivers caught signals that remain when terminal ownership ends.
     ///
@@ -345,9 +354,10 @@ pub trait TerminalIo {
 
 /// Built-in stdin terminal backend with selectable display output.
 ///
-/// Only one built-in `Terminal` may hold raw mode at a time because console
-/// modes (and Unix signal dispositions) are shared; a second active entry returns
-/// `WouldBlock`. On Unix, input terminal state is sampled at construction and
+/// Only one built-in `Terminal` may hold raw mode or pending signal delivery
+/// at a time because console modes and Unix signal dispositions are process-wide;
+/// a second entry returns `WouldBlock` until the owner finishes cleanup. On Unix,
+/// input terminal state is sampled at construction and
 /// the selected display stream is sampled when created or changed: non-terminal
 /// input is read without raw mode, and display output is discarded only when
 /// neither input nor that stream is a terminal.
@@ -358,6 +368,10 @@ pub struct Terminal {
     #[cfg(windows)]
     console: windows::Console,
     raw: bool,
+    /// The process-wide Unix lease can outlive raw mode while caught signals
+    /// still need to be consumed or re-delivered by this terminal.
+    #[cfg(unix)]
+    lease_held: bool,
     /// Whether standard input is a terminal, sampled at construction.
     ///
     /// A non-terminal input stream has no line discipline to put into raw
@@ -388,6 +402,16 @@ pub struct Terminal {
     /// Signals collected when this terminal temporarily releases raw mode.
     #[cfg(unix)]
     pending_signals: [bool; READLINE_SIGNALS.len()],
+    /// Signal deliveries that must retain ownership until the saved action is
+    /// invoked and the editor acknowledges the event.
+    #[cfg(unix)]
+    in_flight_signals: [bool; READLINE_SIGNALS.len()],
+    /// A resize caught before temporary restoration belongs to this terminal.
+    #[cfg(unix)]
+    pending_sigwinch: bool,
+    /// A hook-reported SIGWINCH is awaiting the editor's saved-action raise.
+    #[cfg(unix)]
+    in_flight_sigwinch: bool,
     #[cfg(unix)]
     saved_termios: Option<libc::termios>,
     #[cfg(unix)]
@@ -410,6 +434,8 @@ impl Terminal {
             console: windows::Console::default(),
             raw: false,
             #[cfg(unix)]
+            lease_held: false,
+            #[cfg(unix)]
             input_is_terminal: io::stdin().is_terminal(),
             #[cfg(not(windows))]
             suppress_display: !(io::stdin().is_terminal()
@@ -428,6 +454,12 @@ impl Terminal {
             pending: Vec::new(),
             #[cfg(unix)]
             pending_signals: [false; READLINE_SIGNALS.len()],
+            #[cfg(unix)]
+            in_flight_signals: [false; READLINE_SIGNALS.len()],
+            #[cfg(unix)]
+            pending_sigwinch: false,
+            #[cfg(unix)]
+            in_flight_sigwinch: false,
             #[cfg(unix)]
             saved_termios: None,
             #[cfg(unix)]
@@ -540,7 +572,7 @@ impl Drop for Terminal {
                 // Release the process-global lease and handlers even when the
                 // terminal itself could not be restored.
                 if self.restore_mode().is_err() {
-                    self.release_raw_lease();
+                    self.release_raw_lease(false);
                     false
                 } else {
                     true
@@ -562,22 +594,24 @@ impl Drop for Terminal {
 impl Terminal {
     #[cfg(unix)]
     fn take_pending_signal(&mut self) -> Option<libc::c_int> {
-        READLINE_SIGNALS
-            .iter()
-            .copied()
-            .zip(self.pending_signals.iter_mut())
-            .find_map(|(signal, pending)| std::mem::take(pending).then_some(signal))
+        for (index, signal) in READLINE_SIGNALS.iter().copied().enumerate() {
+            if !self.in_flight_signals[index] && std::mem::take(&mut self.pending_signals[index]) {
+                self.in_flight_signals[index] = true;
+                return Some(signal);
+            }
+        }
+        None
     }
 
     #[cfg(unix)]
-    fn release_raw_lease(&mut self) {
-        if !self.raw {
+    fn release_raw_lease(&mut self, preserve_pending: bool) {
+        if !self.lease_held {
             return;
         }
         restore_signal_handlers();
-        // Keep every distinct signal with this terminal before releasing the
-        // process-wide lease. A continuing read can then report them after
-        // re-entry; final cleanup can re-deliver any that were not consumed.
+        // Keep every distinct signal with this terminal before deciding
+        // whether the process-wide lease can be released. A continuing read
+        // can report them after re-entry; final cleanup can re-deliver them.
         for (pending, received) in self
             .pending_signals
             .iter_mut()
@@ -585,8 +619,16 @@ impl Terminal {
         {
             *pending |= received.swap(false, Ordering::SeqCst);
         }
+        self.pending_sigwinch |= SIGWINCH_RECEIVED.swap(false, Ordering::SeqCst);
         self.raw = false;
-        RAW_TERMINAL_ACTIVE.store(false, Ordering::SeqCst);
+        let has_pending_signal = self.caught_sigint
+            || self.pending_signals.iter().any(|pending| *pending)
+            || self.in_flight_signals.iter().any(|in_flight| *in_flight)
+            || self.in_flight_sigwinch;
+        if !preserve_pending || !has_pending_signal {
+            self.lease_held = false;
+            RAW_TERMINAL_ACTIVE.store(false, Ordering::SeqCst);
+        }
     }
 }
 
@@ -636,27 +678,38 @@ impl TerminalIo for Terminal {
             if !self.input_is_terminal {
                 return Ok(());
             }
-            if RAW_TERMINAL_ACTIVE
+            let acquired_lease = if self.lease_held {
+                false
+            } else if RAW_TERMINAL_ACTIVE
                 .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-                .is_err()
+                .is_ok()
             {
+                self.lease_held = true;
+                true
+            } else {
                 return Err(io::Error::new(
                     io::ErrorKind::WouldBlock,
-                    "another built-in terminal already holds raw mode",
+                    "another built-in terminal already holds raw mode or pending signals",
                 ));
-            }
+            };
             // Acquire terminal state before installing process-global handlers
-            // so a failed entry (for example ENOTTY on non-TTY stdin) leaves
-            // no handlers behind and releases the process-wide raw-mode lease.
+            // so a failed first entry (for example ENOTTY on non-TTY stdin)
+            // releases its lease. A terminal that retains pending signals keeps
+            // its existing lease across a failed re-entry until cleanup drains it.
             if let Err(error) = enable_readline_mode(
                 &mut self.saved_termios,
                 self.input_meta_enabled,
                 self.catch_signals || self.catch_sigwinch,
             ) {
-                RAW_TERMINAL_ACTIVE.store(false, Ordering::SeqCst);
+                if acquired_lease {
+                    self.lease_held = false;
+                    RAW_TERMINAL_ACTIVE.store(false, Ordering::SeqCst);
+                }
                 return Err(error);
             }
-            self.caught_sigint = false;
+            if acquired_lease {
+                self.caught_sigint = false;
+            }
             self.caller_sigint_handler =
                 install_signal_handlers(self.catch_signals, self.catch_sigwinch);
             self.raw = true;
@@ -680,7 +733,7 @@ impl TerminalIo for Terminal {
             {
                 let result = restore_readline_mode(&mut self.saved_termios);
                 if result.is_ok() {
-                    self.release_raw_lease();
+                    self.release_raw_lease(true);
                 }
                 return result;
             }
@@ -705,6 +758,7 @@ impl TerminalIo for Terminal {
             if !std::mem::take(&mut self.caught_sigint) {
                 return Ok(());
             }
+            self.in_flight_signals[SIGINT_SIGNAL_INDEX] = false;
             let mut redeliver = self.caller_sigint_handler;
             if self.reraise_sigint_default && !redeliver {
                 let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
@@ -722,6 +776,22 @@ impl TerminalIo for Terminal {
         Ok(())
     }
 
+    fn prepare_signal_redelivery(&mut self, signal: i32) {
+        #[cfg(unix)]
+        {
+            if let Some(index) = READLINE_SIGNALS
+                .iter()
+                .position(|&handled| handled == signal)
+            {
+                self.in_flight_signals[index] = true;
+            } else if signal == libc::SIGWINCH {
+                self.in_flight_sigwinch = true;
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = signal;
+    }
+
     fn acknowledge_signal(&mut self, signal: i32) {
         #[cfg(unix)]
         if let Some(index) = READLINE_SIGNALS
@@ -729,6 +799,9 @@ impl TerminalIo for Terminal {
             .position(|&handled| handled == signal)
         {
             self.pending_signals[index] = false;
+            self.in_flight_signals[index] = false;
+        } else if signal == libc::SIGWINCH {
+            self.in_flight_sigwinch = false;
         }
         #[cfg(not(unix))]
         let _ = signal;
@@ -744,14 +817,30 @@ impl TerminalIo for Terminal {
                 ));
             }
             let mut first_error = self.reraise_caught_sigint().err();
+            self.pending_sigwinch = false;
+            let redeliver_sigwinch = std::mem::take(&mut self.in_flight_sigwinch);
             for (index, signal) in READLINE_SIGNALS.iter().copied().enumerate() {
-                if index == SIGINT_SIGNAL_INDEX || !std::mem::take(&mut self.pending_signals[index])
-                {
+                if index == SIGINT_SIGNAL_INDEX {
+                    continue;
+                }
+                let pending = std::mem::take(&mut self.pending_signals[index]);
+                let in_flight = std::mem::take(&mut self.in_flight_signals[index]);
+                if !pending && !in_flight {
                     continue;
                 }
                 if unsafe { libc::raise(signal) } != 0 && first_error.is_none() {
                     first_error = Some(io::Error::last_os_error());
                 }
+            }
+            if redeliver_sigwinch
+                && unsafe { libc::raise(libc::SIGWINCH) } != 0
+                && first_error.is_none()
+            {
+                first_error = Some(io::Error::last_os_error());
+            }
+            if self.lease_held {
+                self.lease_held = false;
+                RAW_TERMINAL_ACTIVE.store(false, Ordering::SeqCst);
             }
             first_error.map_or(Ok(()), Err)
         }
@@ -764,6 +853,9 @@ impl TerminalIo for Terminal {
     fn read_event(&mut self, timeout: Option<Duration>) -> io::Result<TerminalEvent> {
         #[cfg(unix)]
         {
+            if std::mem::take(&mut self.pending_sigwinch) {
+                return current_resize_event(self.display_stream);
+            }
             if let Some(signal) = self.take_pending_signal() {
                 if signal == libc::SIGINT {
                     self.caught_sigint = true;
@@ -773,9 +865,23 @@ impl TerminalIo for Terminal {
             if !self.pending.is_empty() {
                 return Ok(TerminalEvent::Bytes(std::mem::take(&mut self.pending)));
             }
-            let event = read_raw_event(timeout, &mut self.pending, self.display_stream)?;
-            if event == TerminalEvent::Signal(libc::SIGINT) {
-                self.caught_sigint = true;
+            let event = read_raw_event(
+                timeout,
+                &mut self.pending,
+                self.display_stream,
+                self.raw,
+                &self.in_flight_signals,
+            )?;
+            if let TerminalEvent::Signal(signal) = event {
+                if let Some(index) = READLINE_SIGNALS
+                    .iter()
+                    .position(|&handled| handled == signal)
+                {
+                    self.in_flight_signals[index] = true;
+                }
+                if signal == libc::SIGINT {
+                    self.caught_sigint = true;
+                }
             }
             Ok(event)
         }
@@ -1411,14 +1517,18 @@ fn read_raw_event(
     timeout: Option<Duration>,
     pending: &mut Vec<u8>,
     display_stream: DisplayStream,
+    watch_signals: bool,
+    in_flight_signals: &[bool; READLINE_SIGNALS.len()],
 ) -> io::Result<TerminalEvent> {
     let started = Instant::now();
-    // poll ignores negative descriptors when signal catching was never enabled.
-    let mut fds = [
-        libc::STDIN_FILENO,
-        SIGNAL_WAKE_READ_FD.load(Ordering::SeqCst),
-    ]
-    .map(|fd| libc::pollfd {
+    // A terminal that does not own raw mode must not drain another terminal's
+    // process-wide signal wake pipe or flags.
+    let wake_fd = if watch_signals {
+        SIGNAL_WAKE_READ_FD.load(Ordering::SeqCst)
+    } else {
+        -1
+    };
+    let mut fds = [libc::STDIN_FILENO, wake_fd].map(|fd| libc::pollfd {
         fd,
         events: libc::POLLIN,
         revents: 0,
@@ -1436,22 +1546,26 @@ fn read_raw_event(
             }
         },
         || {
+            if !watch_signals {
+                return Ok(None);
+            }
             drain_signal_wake();
             if SIGWINCH_RECEIVED.swap(false, Ordering::SeqCst) {
                 return current_resize_event(display_stream).map(Some);
             }
-            Ok(pending_signal_event())
+            Ok(pending_signal_event(in_flight_signals))
         },
     ) {
         Ok(Some(event)) => return Ok(event),
         Ok(None) => {}
         Err(err) => {
-            if err.kind() != io::ErrorKind::Interrupted
-                && let Some(event) = pending_signal_event()
+            if watch_signals
+                && err.kind() != io::ErrorKind::Interrupted
+                && let Some(event) = pending_signal_event(in_flight_signals)
             {
                 return Ok(event);
             }
-            return read_error_event(err, display_stream);
+            return read_error_event(err, display_stream, watch_signals, in_flight_signals);
         }
     }
     let mut buf = Vec::new();
@@ -1469,12 +1583,12 @@ fn read_raw_event(
             if err.kind() != io::ErrorKind::Interrupted {
                 return Err(err);
             }
-            if let Some(event) = pending_signal_event() {
+            if watch_signals && let Some(event) = pending_signal_event(in_flight_signals) {
                 *pending = buf;
                 return Ok(event);
             }
             if buf.is_empty() {
-                return read_error_event(err, display_stream);
+                return read_error_event(err, display_stream, watch_signals, in_flight_signals);
             }
             // The interruption ended the batch; the data is delivered and
             // the next read reports the interruption.
@@ -1501,7 +1615,7 @@ fn read_raw_event(
             break;
         }
     }
-    if let Some(event) = pending_signal_event() {
+    if watch_signals && let Some(event) = pending_signal_event(in_flight_signals) {
         *pending = buf;
         return Ok(event);
     }
@@ -1523,14 +1637,19 @@ fn stdin_holds_input() -> bool {
 }
 
 #[cfg(unix)]
-fn read_error_event(err: io::Error, display_stream: DisplayStream) -> io::Result<TerminalEvent> {
+fn read_error_event(
+    err: io::Error,
+    display_stream: DisplayStream,
+    watch_signals: bool,
+    in_flight_signals: &[bool; READLINE_SIGNALS.len()],
+) -> io::Result<TerminalEvent> {
     if err.kind() != io::ErrorKind::Interrupted {
         return Err(err);
     }
-    if SIGWINCH_RECEIVED.swap(false, Ordering::SeqCst) {
+    if watch_signals && SIGWINCH_RECEIVED.swap(false, Ordering::SeqCst) {
         return current_resize_event(display_stream);
     }
-    if let Some(event) = pending_signal_event() {
+    if watch_signals && let Some(event) = pending_signal_event(in_flight_signals) {
         return Ok(event);
     }
     // An embedder-owned handler may have interrupted poll/read without
@@ -1540,14 +1659,18 @@ fn read_error_event(err: io::Error, display_stream: DisplayStream) -> io::Result
 }
 
 #[cfg(unix)]
-fn pending_signal_event() -> Option<TerminalEvent> {
+fn pending_signal_event(
+    in_flight_signals: &[bool; READLINE_SIGNALS.len()],
+) -> Option<TerminalEvent> {
     READLINE_SIGNALS
         .iter()
         .zip(READLINE_SIGNALS_RECEIVED.iter())
-        .find_map(|(&signal, pending)| {
-            pending
-                .swap(false, Ordering::SeqCst)
-                .then_some(TerminalEvent::Signal(signal))
+        .zip(in_flight_signals)
+        .find_map(|((&signal, pending), in_flight)| {
+            (!in_flight)
+                .then(|| pending.swap(false, Ordering::SeqCst))
+                .filter(|received| *received)
+                .map(|_| TerminalEvent::Signal(signal))
         })
 }
 
@@ -1617,8 +1740,8 @@ fn push_tty_binding(
 #[cfg(all(test, unix))]
 mod tests {
     use super::{
-        DisplayStream, SIGWINCH_RECEIVED, TerminalEvent, TerminalSize, poll_for_input,
-        poll_timeout_millis, prepare_readline_termios, read_error_event,
+        DisplayStream, READLINE_SIGNALS, SIGWINCH_RECEIVED, TerminalEvent, TerminalSize,
+        poll_for_input, poll_timeout_millis, prepare_readline_termios, read_error_event,
     };
     use std::time::Duration;
 
@@ -1680,7 +1803,9 @@ mod tests {
         assert_eq!(
             read_error_event(
                 std::io::Error::from_raw_os_error(libc::EINTR),
-                DisplayStream::Stdout
+                DisplayStream::Stdout,
+                true,
+                &[false; READLINE_SIGNALS.len()],
             )
             .unwrap(),
             TerminalEvent::SignalResize {
@@ -1694,7 +1819,9 @@ mod tests {
         assert_eq!(
             read_error_event(
                 std::io::Error::from_raw_os_error(libc::EINTR),
-                DisplayStream::Stdout
+                DisplayStream::Stdout,
+                true,
+                &[false; READLINE_SIGNALS.len()],
             )
             .unwrap(),
             TerminalEvent::Wakeup,
@@ -1756,7 +1883,9 @@ mod tests {
         assert_eq!(
             read_error_event(
                 std::io::Error::from_raw_os_error(libc::EINTR),
-                DisplayStream::Stdout
+                DisplayStream::Stdout,
+                true,
+                &[false; READLINE_SIGNALS.len()],
             )
             .unwrap(),
             TerminalEvent::Wakeup
@@ -1764,7 +1893,9 @@ mod tests {
         assert_eq!(
             read_error_event(
                 std::io::Error::from_raw_os_error(libc::EIO),
-                DisplayStream::Stdout
+                DisplayStream::Stdout,
+                false,
+                &[false; READLINE_SIGNALS.len()],
             )
             .unwrap_err()
             .raw_os_error(),

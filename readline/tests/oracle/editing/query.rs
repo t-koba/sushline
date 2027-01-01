@@ -915,57 +915,61 @@ fn bash_readline_and_sushline_isearch_termination_keeps_selected_occurrence() {
     }
 }
 
-/// Reuse the seeded batch harness for independent isearch termination reads
-/// that share the same history fixture and measured Readline release.
-fn assert_batched_isearch_termination_cases(
-    case: &str,
-    history: &[&str],
-    cases: &[BatchedEditingCase<'_>],
-) {
-    require_oracle_host();
-    if !host_carries_measured_release() {
-        eprintln!("{case} was measured on Readline 8.3");
-        return;
-    }
-    assert_batched_editing_cases_seeded(std::path::Path::new("/"), "", &[], history, cases);
+/// GNU Readline 8.3 selects the later `abc` in the stored `abcabc`, but the
+/// live buffer was shortened to `abc`; LF terminates at the query in the
+/// accepted buffer, so the following `!` lands before it. Both hosts ring no
+/// bell.
+#[test]
+fn bash_readline_and_sushline_isearch_termination_after_shortened_live_edit() {
+    assert_isearch_termination_case(
+        "shortened live edit",
+        &["abcabc"],
+        b"\x10\x7f\x7f\x7f\x12abc\n!\r",
+        "!abc",
+        0,
+    );
 }
 
-/// LF resumes the later stored occurrence against the shortened live buffer;
-/// the two repeat counts select the accepted-buffer start, with the exhausted
-/// second repeat also producing the measured bell. All three reads share the
-/// same `abcabcabc` history fixture.
+/// The stored match is the last `abc` in `abcabcabc` (byte 6), but the live
+/// buffer was shortened to `abcabc`. GNU resumes at the last occurrence of
+/// the query in that buffer (byte 3), so LF followed by `!` accepts
+/// `abc!abc`. Both hosts ring no bell.
 #[test]
-fn bash_readline_and_sushline_isearch_termination_after_shortened_live_edits() {
-    let cases = [
-        // GNU resumes at byte 3 of the shortened live buffer, so `!` lands
-        // between the two visible `abc` ranges.
-        BatchedEditingCase {
-            context: "shortened live edit at the last occurrence",
-            keys: b"\x10\x7f\x7f\x7f\x12abc\n!\r".to_vec(),
-            expected: b"abc!abc",
-            expected_bells: Some(0),
-        },
-        // One repeat rebases the selected occurrence to byte 0 of the
-        // accepted buffer.
-        BatchedEditingCase {
-            context: "one repeat after a shortened live edit",
-            keys: b"\x10\x7f\x7f\x7f\x12abc\x12\n!\r".to_vec(),
-            expected: b"!abcabc",
-            expected_bells: Some(0),
-        },
-        // A second repeat exhausts the stored occurrences, accepts at byte
-        // 0, and rings once.
-        BatchedEditingCase {
-            context: "two repeats after a shortened live edit",
-            keys: b"\x10\x7f\x7f\x7f\x12abc\x12\x12\n!\r".to_vec(),
-            expected: b"!abcabc",
-            expected_bells: Some(1),
-        },
-    ];
-    assert_batched_isearch_termination_cases(
-        "shortened live edit repeat cases",
+fn bash_readline_and_sushline_isearch_termination_after_shortened_live_edit_last_occurrence() {
+    assert_isearch_termination_case(
+        "shortened live edit at the last occurrence",
         &["abcabcabc"],
-        &cases,
+        b"\x10\x7f\x7f\x7f\x12abc\n!\r",
+        "abc!abc",
+        0,
+    );
+}
+
+/// One repeat steps from the stored last `abc` (byte 6) to byte 3 in
+/// `abcabcabc`, while the live buffer was shortened to `abcabc`. GNU rebases
+/// that selection to byte 0 of the accepted buffer, so `!` lands at its start.
+#[test]
+fn bash_readline_and_sushline_isearch_termination_after_shortened_live_edit_one_repeat() {
+    assert_isearch_termination_case(
+        "one repeat after a shortened live edit",
+        &["abcabcabc"],
+        b"\x10\x7f\x7f\x7f\x12abc\x12\n!\r",
+        "!abcabc",
+        0,
+    );
+}
+
+/// A second repeat exhausts the occurrences in the history entry committed
+/// at search entry: both hosts accept the buffer at byte 0 and ring once.
+/// Only the accepted line and the measured bell counts are pinned.
+#[test]
+fn bash_readline_and_sushline_isearch_termination_after_shortened_live_edit_two_repeats() {
+    assert_isearch_termination_case(
+        "two repeats after a shortened live edit",
+        &["abcabcabc"],
+        b"\x10\x7f\x7f\x7f\x12abc\x12\x12\n!\r",
+        "!abcabc",
+        1,
     );
 }
 
@@ -983,31 +987,17 @@ fn bash_readline_and_sushline_isearch_termination_after_shortened_live_edit_one_
     );
 }
 
-/// The shortened edit and the prepend/end case each resume from the search
-/// point in the same `abcabc` history fixture.
+/// A prefix with the point moved to the end starts the reverse search at the
+/// last occurrence in the edited line; GNU and Sushline both accept
+/// `xabc!abc` with no bell.
 #[test]
-fn bash_readline_and_sushline_isearch_termination_after_shortened_edit_and_prepend() {
-    let cases = [
-        // The later stored occurrence resumes against the shortened `abc`
-        // buffer, placing the inserted `!` at its start.
-        BatchedEditingCase {
-            context: "shortened live edit",
-            keys: b"\x10\x7f\x7f\x7f\x12abc\n!\r".to_vec(),
-            expected: b"!abc",
-            expected_bells: Some(0),
-        },
-        // Moving to the end after prepending `x` starts at the last `abc`.
-        BatchedEditingCase {
-            context: "prepend and end point",
-            keys: b"\x10\x01x\x1b[F\x12abc\n!\r".to_vec(),
-            expected: b"xabc!abc",
-            expected_bells: Some(0),
-        },
-    ];
-    assert_batched_isearch_termination_cases(
-        "shortened edit and prepend/end cases",
+fn bash_readline_and_sushline_isearch_termination_after_prepend_and_end() {
+    assert_isearch_termination_case(
+        "prepend and end point",
         &["abcabc"],
-        &cases,
+        b"\x10\x01x\x1b[F\x12abc\n!\r",
+        "xabc!abc",
+        0,
     );
 }
 

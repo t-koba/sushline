@@ -912,97 +912,12 @@ on toolchain 1.89.0.
 
 ## Testing
 
-`cargo test --workspace` runs the unit tests and PTY oracle suite. The oracle
-requires GNU Bash 5.3 on `PATH`; a missing, non-GNU, or differently versioned
-host stops the suite. A readable Readline release outside the scope in
-[`COMPATIBILITY.md`](https://github.com/t-koba/sushline/blob/main/COMPATIBILITY.md)
-also stops it; if the release cannot be read (for example, on a non-ELF host),
-the suite reports that limitation and continues without a release scope. When
-Bash carries Readline 8.3, the host check also requires
-`READLINE_ORACLE_PATCHLEVEL=6`. This variable declares a baseline; it does not
-probe the library or turn an arbitrary distro Bash into the pinned oracle.
-
-For the exact Readline 8.3-p6 library used by CI, run the checked-in installer
-with the pinned source digest and configuration:
-
-```sh
-READLINE_ORACLE_VERSION=8.3 \
-READLINE_ORACLE_PATCHLEVEL=6 \
-READLINE_ORACLE_SHA256=fe5383204467828cd495ee8d1d3c037a7eba1389c22bc6a041f627976f9061cc \
-READLINE_ORACLE_CONFIGURE_FLAGS=--with-shared-termcap-library \
-bash .github/scripts/install-readline-oracle.sh
-```
-
-The [installer](.github/scripts/install-readline-oracle.sh) verifies that
-archive and the six official patch digests before installing the library under
-`$HOME/.cache/sushline/readline-oracle`. The oracle must use GNU Bash 5.3 linked
-to that library. For the reproducible host, follow the two pinned installation
-steps in the [`oracle` CI job](.github/workflows/ci.yml), which builds Bash 5.3
-from its pinned source and links it to the installed Readline. With that host
-installed, run:
-
-```sh
-PATH="$HOME/.cache/sushline/bash-oracle/bin:$PATH" \
-READLINE_ORACLE_PATCHLEVEL=6 \
-cargo test --workspace
-```
-
-Set the patch-level declaration only when the Bash host really loads the
-verified p6 library; it is not evidence by itself. The Bash-hosted test targets
-are behind the `oracle` feature of the `readline` crate, which is on by default.
-`cargo test --workspace --no-default-features` skips them and runs the
-remaining tests on any host.
-
-CI runs the following checks by event:
-
-| Event | Checks and evidence |
-| --- | --- |
-| Push to a non-`mizu` branch or tag, or a pull request | `ci / check`, `ci / msrv`, `ci / oracle`, and `ci / windows-terminal`. Upstream-only measurements and the replica job are skipped. |
-| Manual dispatch with `refresh_upstream_measurements: false` (default) | The same four jobs as a push/PR. |
-| Manual dispatch with `refresh_upstream_measurements: true` | `ci / check`, `ci / msrv`, `ci / oracle` (including optional upstream primary measurements), `ci / windows-terminal`, and `ci / oracle-measurements-replica`; one primary measurement bundle and one replica measurement bundle with provenance manifests, plus primary/replica agreement checks. |
-
-For every workflow event, `ci / check` runs formatting, Clippy, and the
-non-oracle workspace tests, while `ci / msrv` repeats those tests and
-compile-checks the WASI and Windows library targets on toolchain 1.89.0.
-`ci / windows-terminal` runs Clippy on the readline library and compiles
-all workspace targets without default features, then
-exercises focused filename stat-path and directory rewrites, host-driven
-session input, home and tilde-path resolution, default history paths from
-Windows profiles, native console behavior,
-Windows filename and UNC paths, editor completion, locale defaults, and
-C-locale history search. It also type-checks the default-feature oracle target
-without running GNU fixtures. These are targeted Windows checks, not a full
-workspace test run or a broad GNU compatibility claim. `ci / oracle` builds or
-restores and validates digest-pinned Readline 8.3 patch level 6 and Bash 5.3
-patch level 0, runs `Run the oracle suite`, and
-runs the full-file NUL, blank-line, and CRLF history checks.
-
-The dependency-free workflow guard in `ci / check` validates action pins and
-these event routes, with positive and mutation-based negative self-tests. Run
-`python3 .github/scripts/check-action-pins.py --self-test` locally; it reads the
-workflow without running oracle probes. It supports the workflow's plain block
-mapping layout, checks ordinary/refresh routing, required probes and report
-bundle collection, and each required replica-agreement identity and its
-comparison command.
-
-The regular oracle check does not run all upstream measurements. Request the
-manual refresh to run the optional upstream primary measurements through one
-refresh-only runner, `.github/scripts/run-oracle-primary-measurements.sh`, which
-orchestrates the existing probe scripts and the probes extracted from the
-workflow, while the mixed full-file step keeps its raw GNU probes opt-in. The
-shared collector, `.github/scripts/collect-oracle-measurements.py`, then stages
-every required primary report into one `pinned-readline-8.3-measurements`
-bundle with a manifest recording each report's origin and role, and fails if
-any required report is missing. The fresh-runner replica runs its independent
-measurements, stages every required report the same way into one
-`pinned-readline-8.3-measurements-replica` bundle, and downloads the primary
-bundle for the existing agreement checks. Collection and upload still run after
-a measurement failure so partial reports and the manifest remain available for
-diagnosis. Missing required reports or failed assertions fail the refresh. Both
-runners check out `github.sha`; the replica needs the primary oracle job,
-restores only its exact digest/configuration-pinned Readline cache (a miss
-fails), and downloads the primary bundle from the same workflow run. A skipped
-replica check is not evidence of a measurement refresh.
+`cargo test --workspace` runs the workspace tests and Bash-hosted PTY oracles;
+it requires the pinned GNU Bash 5.3 and Readline 8.3-p6 host. Use
+`cargo test --workspace --no-default-features` to run the remaining tests
+without that host. See the
+[contributor guide](https://github.com/t-koba/sushline/blob/main/CONTRIBUTING.md)
+for pinned oracle setup and CI checks.
 
 ## License
 

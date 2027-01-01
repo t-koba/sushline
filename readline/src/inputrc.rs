@@ -92,17 +92,9 @@ impl InputrcParser {
         keymap: &mut KeyMap,
         variables: &mut Variables,
     ) -> Result<Vec<InputrcDiagnostic>, InputrcError> {
-        let mut binding_map = keymap.current_builtin();
-        let mut ctx = ParseContext {
-            config,
-            keymap,
-            variables,
-            binding_map: &mut binding_map,
-            active_stack: vec![true],
-            condition_stack: Vec::new(),
-        };
-        let mut diagnostics = Vec::new();
-        self.parse_bytes_inner(source.as_bytes(), &mut ctx, 0, None, &mut diagnostics)?;
+        let initial = keymap.current_builtin();
+        let (diagnostics, _) =
+            self.parse_source(source.as_bytes(), config, keymap, variables, initial, None)?;
         Ok(diagnostics)
     }
 
@@ -126,17 +118,9 @@ impl InputrcParser {
         keymap: &mut KeyMap,
         variables: &mut Variables,
     ) -> Result<Vec<InputrcDiagnostic>, InputrcError> {
-        let mut binding_map = keymap.current_builtin();
-        let mut ctx = ParseContext {
-            config,
-            keymap,
-            variables,
-            binding_map: &mut binding_map,
-            active_stack: vec![true],
-            condition_stack: Vec::new(),
-        };
-        let mut diagnostics = Vec::new();
-        self.parse_bytes_inner(source, &mut ctx, 0, None, &mut diagnostics)?;
+        let initial = keymap.current_builtin();
+        let (diagnostics, _) =
+            self.parse_source(source, config, keymap, variables, initial, None)?;
         Ok(diagnostics)
     }
 
@@ -175,7 +159,26 @@ impl InputrcParser {
                 format!("{}: cannot read: {}", path.display(), io_error_reason(&e)),
             )
         })?;
-        let mut binding_map = initial.clone();
+        self.parse_source(
+            &bytes,
+            config,
+            keymap,
+            variables,
+            initial.clone(),
+            Some(path),
+        )
+    }
+
+    fn parse_source(
+        &self,
+        source: &[u8],
+        config: &Config,
+        keymap: &mut KeyMap,
+        variables: &mut Variables,
+        initial_binding_map: KeyMapName,
+        path: Option<&Path>,
+    ) -> Result<(Vec<InputrcDiagnostic>, KeyMapName), InputrcError> {
+        let mut binding_map = initial_binding_map;
         let mut ctx = ParseContext {
             config,
             keymap,
@@ -185,7 +188,7 @@ impl InputrcParser {
             condition_stack: Vec::new(),
         };
         let mut diagnostics = Vec::new();
-        self.parse_bytes_inner(&bytes, &mut ctx, 0, Some(path), &mut diagnostics)?;
+        self.parse_bytes_inner(source, &mut ctx, 0, path, &mut diagnostics)?;
         Ok((diagnostics, binding_map))
     }
 

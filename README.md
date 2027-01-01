@@ -159,8 +159,10 @@ selected entry until the next read begins.
 ### Key bindings and inputrc
 
 `Config::default()` selects inputrc discovery: a non-empty `INPUTRC`, a
-readable `~/.inputrc`, a readable XDG path, then `/etc/inputrc`. If discovery
-selects no file, the editor keeps its built-in configuration. Set `inputrc_path`
+readable `~/.inputrc`, then a readable `$XDG_CONFIG_HOME/readline/inputrc` when
+`XDG_CONFIG_HOME` is absolute, or `~/.config/readline/inputrc` when it is unset,
+empty, or relative, and finally `/etc/inputrc`. If discovery selects no file,
+the editor keeps its built-in configuration. Set `inputrc_path`
 to `InputrcPath::Disabled` to ignore ambient
 inputrc files, or to `InputrcPath::Path(path)` to select one explicitly.
 `Editor::new` records an error when a selected file cannot be loaded in

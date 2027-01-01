@@ -398,7 +398,7 @@ fn hook_insert_text_uses_the_queued_byte_point_and_undo_order() {
 }
 
 #[test]
-fn hook_grouped_inserts_undo_as_one_step_in_startup_and_preinput() {
+fn hook_grouped_inserts_undo_as_one_step_across_hook_moments() {
     fn line(text: &str) -> Edit {
         Edit {
             line: Some(text.as_bytes().to_vec()),
@@ -407,30 +407,49 @@ fn hook_grouped_inserts_undo_as_one_step_in_startup_and_preinput() {
         }
     }
 
-    #[derive(Clone, Copy)]
+    fn edit_and_undo<'a, E: HookAccess<'a>>(editor: &mut E, grouped: bool) {
+        editor.apply_edit(line("base"));
+        if grouped {
+            // Mirrors the pinned GNU 8.3-p6 probe: one undo clears this group.
+            editor.apply_edit_group([line("baseAB"), line("baseABCD")]);
+        } else {
+            // Ungrouped control: one undo clears only the latest edit.
+            editor.apply_edit(line("baseAB"));
+            editor.apply_edit(line("baseABCD"));
+        }
+        editor.undo();
+    }
+
+    #[derive(Clone, Copy, Debug)]
     enum Moment {
         StartupGrouped,
         StartupUngrouped,
         PreInputGrouped,
         PreInputUngrouped,
+        EventGrouped,
+        EventUngrouped,
+    }
+
+    impl Moment {
+        fn is_event(self) -> bool {
+            matches!(self, Self::EventGrouped | Self::EventUngrouped)
+        }
+
+        fn is_grouped(self) -> bool {
+            matches!(
+                self,
+                Self::StartupGrouped | Self::PreInputGrouped | Self::EventGrouped
+            )
+        }
     }
 
     struct Grouped(Moment);
     impl Hooks for Grouped {
         fn pre_prompt(&mut self, editor: &mut StartupEditor<'_>) {
-            if let Moment::StartupGrouped = self.0 {
-                // Mirrors the pinned GNU 8.3-p6 probe's startup_group stage:
-                // base ungrouped, AB and CD as one group, one undo clears the group.
-                editor.apply_edit(line("base"));
-                editor.apply_edit_group([line("baseAB"), line("baseABCD")]);
-                editor.undo();
-            }
-            if let Moment::StartupUngrouped = self.0 {
-                // Ungrouped control: the same inserts without grouping clear one insert.
-                editor.apply_edit(line("base"));
-                editor.apply_edit(line("baseAB"));
-                editor.apply_edit(line("baseABCD"));
-                editor.undo();
+            match self.0 {
+                Moment::StartupGrouped => edit_and_undo(editor, true),
+                Moment::StartupUngrouped => edit_and_undo(editor, false),
+                _ => {}
             }
         }
 
@@ -444,86 +463,58 @@ fn hook_grouped_inserts_undo_as_one_step_in_startup_and_preinput() {
                     assert_eq!(editor.snapshot().line, b"baseAB");
                     assert_eq!(editor.snapshot().point, 6);
                 }
-                Moment::PreInputGrouped => {
-                    editor.apply_edit(line("base"));
-                    editor.apply_edit_group([line("baseAB"), line("baseABCD")]);
-                    editor.undo();
-                }
-                Moment::PreInputUngrouped => {
-                    editor.apply_edit(line("base"));
-                    editor.apply_edit(line("baseAB"));
-                    editor.apply_edit(line("baseABCD"));
-                    editor.undo();
-                }
+                Moment::PreInputGrouped => edit_and_undo(editor, true),
+                Moment::PreInputUngrouped => edit_and_undo(editor, false),
+                Moment::EventGrouped | Moment::EventUngrouped => {}
+            }
+        }
+
+        fn event_hook_interval(&self) -> Option<Duration> {
+            self.0.is_event().then_some(Duration::from_millis(1))
+        }
+
+        fn event_hook(&mut self, editor: &mut EventEditor<'_>) {
+            if self.0.is_event() {
+                edit_and_undo(editor, self.0.is_grouped());
+                editor.accept_line();
             }
         }
     }
 
-    for (moment, expected) in [
-        (Moment::StartupGrouped, &b"base"[..]),
-        (Moment::StartupUngrouped, &b"baseAB"[..]),
-        (Moment::PreInputGrouped, &b"base"[..]),
-        (Moment::PreInputUngrouped, &b"baseAB"[..]),
+    for (moment, expected, point) in [
+        (Moment::StartupGrouped, &b"base"[..], 4),
+        (Moment::StartupUngrouped, &b"baseAB"[..], 6),
+        (Moment::PreInputGrouped, &b"base"[..], 4),
+        (Moment::PreInputUngrouped, &b"baseAB"[..], 6),
+        (Moment::EventGrouped, &b"base"[..], 4),
+        (Moment::EventUngrouped, &b"baseAB"[..], 6),
     ] {
         let mut editor = editor(24);
         let mut hooks = Grouped(moment);
         let mut read = editor.start_read_line(Prompt::new(""), &mut hooks).unwrap();
-        let (draft_line, draft_point) = {
-            let draft = read.snapshot().unwrap();
-            (draft.line.to_vec(), draft.point)
-        };
-        assert_eq!(
-            read.feed(bytes(b"\r"), &mut hooks).unwrap(),
-            Poll::Ready(ReadlineResult::Line(expected.to_vec()))
-        );
-        let accepted_point = match expected {
-            b"base" => 4,
-            _ => 6,
-        };
-        assert_eq!(draft_line, expected);
-        assert_eq!(draft_point, accepted_point);
-    }
-}
-
-#[test]
-fn hook_grouped_inserts_undo_as_one_step_in_event_hook() {
-    fn line(text: &str) -> Edit {
-        Edit {
-            line: Some(text.as_bytes().to_vec()),
-            point: Some(text.len()),
-            ..Edit::default()
+        if moment.is_event() {
+            std::thread::sleep(read.next_timeout().unwrap());
+            assert_eq!(
+                read.poll(&mut hooks).unwrap(),
+                Poll::Ready(ReadlineResult::Line(expected.to_vec())),
+                "{moment:?}"
+            );
+        } else {
+            let (draft_line, draft_point) = {
+                let draft = read.snapshot().unwrap();
+                (draft.line.to_vec(), draft.point)
+            };
+            assert_eq!(
+                (draft_line.as_slice(), draft_point),
+                (expected, point),
+                "{moment:?}"
+            );
+            assert_eq!(
+                read.feed(bytes(b"\r"), &mut hooks).unwrap(),
+                Poll::Ready(ReadlineResult::Line(expected.to_vec())),
+                "{moment:?}"
+            );
         }
-    }
-
-    struct Grouped(bool);
-    impl Hooks for Grouped {
-        fn event_hook_interval(&self) -> Option<Duration> {
-            Some(Duration::from_millis(1))
-        }
-
-        fn event_hook(&mut self, editor: &mut EventEditor<'_>) {
-            if self.0 {
-                editor.apply_edit(line("base"));
-                editor.apply_edit_group([line("baseAB"), line("baseABCD")]);
-            } else {
-                editor.apply_edit(line("base"));
-                editor.apply_edit(line("baseAB"));
-                editor.apply_edit(line("baseABCD"));
-            }
-            editor.undo();
-            editor.accept_line();
-        }
-    }
-
-    for (grouped, expected) in [(true, &b"base"[..]), (false, &b"baseAB"[..])] {
-        let mut editor = editor(24);
-        let mut hooks = Grouped(grouped);
-        let mut read = editor.start_read_line(Prompt::new(""), &mut hooks).unwrap();
-        std::thread::sleep(read.next_timeout().unwrap());
-        assert_eq!(
-            read.poll(&mut hooks).unwrap(),
-            Poll::Ready(ReadlineResult::Line(expected.to_vec()))
-        );
     }
 }
 

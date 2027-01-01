@@ -342,16 +342,8 @@ fn bash_readline_and_sushline_history_search_backward_by_prefix() {
     let bash = run_bash_readline_with_bindings_and_history(keys, inputrc, &history);
     let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, &history);
 
-    assert_eq!(
-        accepted_line(&bash),
-        Some("alpha two".to_string()),
-        "{bash}"
-    );
-    assert_eq!(
-        accepted_line(&sushline),
-        Some("alpha two".to_string()),
-        "{sushline}"
-    );
+    let context = format!("keys={keys:?} history={history:?}");
+    assert_bash_sushline_line(&context, "alpha two", &bash, &sushline);
 }
 
 #[test]
@@ -609,21 +601,8 @@ fn bash_readline_and_sushline_revert_line_after_prefix_history_search() {
     // pinned final-8.3 CI must establish the expected accepted buffer below.
     let bash = run_bash_readline_with_inputrc_file_and_history(keys, inputrc, &history);
     let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, &history);
-    let context = format!(
-        "keys={keys:?}\ninputrc={inputrc}\nseed={history:?}\n\
-         bash={bash}\nsushline={sushline}"
-    );
-
-    assert_eq!(
-        accepted_line(&bash).as_deref(),
-        Some("alpha one"),
-        "unexpected Bash accepted buffer: {context}"
-    );
-    assert_eq!(
-        accepted_line(&sushline).as_deref(),
-        Some("alpha one"),
-        "unexpected Sushline accepted buffer: {context}"
-    );
+    let context = format!("keys={keys:?} inputrc={inputrc} seed={history:?}");
+    assert_bash_sushline_line(&context, "alpha one", &bash, &sushline);
 }
 
 fn run_reverse_isearch_display(
@@ -847,16 +826,8 @@ fn bash_readline_and_sushline_navigation_and_prefix_search_preserve_edits() {
         let bash = run_bash_readline_with_inputrc_file_and_history(keys, inputrc, history);
         let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, history);
 
-        assert_eq!(
-            accepted_line(&bash),
-            Some(expected.to_string()),
-            "{keys:?}: {bash}"
-        );
-        assert_eq!(
-            accepted_line(&sushline),
-            accepted_line(&bash),
-            "{keys:?}: bash={bash}\nsushline={sushline}"
-        );
+        let context = format!("keys={keys:?} inputrc={inputrc:?} history={history:?}");
+        assert_bash_sushline_line(&context, expected, &bash, &sushline);
     }
 }
 
@@ -1193,32 +1164,16 @@ fn bash_readline_and_sushline_prefix_search_steps_past_current_entry() {
     let backward_keys = b"\x10\x01\x0balp\x1d\r";
     let bash = run_bash_readline_with_inputrc_file_and_history(backward_keys, inputrc, &history);
     let sushline = run_sushline_harness_with_inputrc_and_history(backward_keys, inputrc, &history);
-    assert_eq!(
-        accepted_line(&bash),
-        Some("alpha old".to_string()),
-        "{bash}"
-    );
-    assert_eq!(
-        accepted_line(&sushline),
-        accepted_line(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
+    let context = format!("backward keys={backward_keys:?} history={history:?}");
+    assert_bash_sushline_line(&context, "alpha old", &bash, &sushline);
 
     // Starting from `alpha old`, forward prefix search must skip the current
     // entry and find `alpha new`.
     let forward_keys = b"\x10\x10\x10\x01\x0balp\x1e\r";
     let bash = run_bash_readline_with_inputrc_file_and_history(forward_keys, inputrc, &history);
     let sushline = run_sushline_harness_with_inputrc_and_history(forward_keys, inputrc, &history);
-    assert_eq!(
-        accepted_line(&bash),
-        Some("alpha new".to_string()),
-        "{bash}"
-    );
-    assert_eq!(
-        accepted_line(&sushline),
-        accepted_line(&bash),
-        "bash={bash}\nsushline={sushline}"
-    );
+    let context = format!("forward keys={forward_keys:?} history={history:?}");
+    assert_bash_sushline_line(&context, "alpha new", &bash, &sushline);
 }
 
 #[test]

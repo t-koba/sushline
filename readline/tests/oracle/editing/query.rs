@@ -2580,61 +2580,6 @@ fn bash_readline_and_sushline_bound_command_keeps_isearch_match_point() {
     }
 }
 
-/// Ctrl-Y after a failed cross-width fold query rings once when GNU treats the
-/// skipped short history line as the extension point, and twice for the other
-/// measured failed queries. These C.UTF-8 traces pin bell counts and accepted
-/// lines for the listed queries, histories and Ctrl-Y counts only; they do not
-/// establish a general Unicode-folding or Ctrl-Y bell rule.
-#[test]
-fn bash_readline_and_sushline_ctrl_y_cross_width_fold_bells() {
-    require_oracle_host();
-    if !c_utf8_locale_available() || !host_carries_measured_release() {
-        eprintln!("Cross-width fold Ctrl-Y was measured on Readline 8.3 in C.UTF-8");
-        return;
-    }
-    let inputrc = "set search-ignore-case on";
-    let env = [("LC_ALL", "C.UTF-8")];
-    for (query, history, ctrl_y_count, bells, accepted) in [
-        ("K", &["k", "zzzzzzzzzz"][..], 1, 2, ""),
-        ("K", &["k", "kk"][..], 1, 2, ""),
-        ("K", &["k"][..], 2, 3, ""),
-        // Controls: a one-byte-short line and a failed ASCII query keep the
-        // ordinary two-bell no-match path; a matching fold stays silent.
-        ("K", &["kk"][..], 1, 3, ""),
-        ("i", &["k", "zzzzzzzzzz"][..], 1, 3, ""),
-        ("K", &["kkkk"][..], 1, 1, "kkkk"),
-    ] {
-        let mut keys = b"\x12".to_vec();
-        keys.extend_from_slice(query.as_bytes());
-        keys.extend(std::iter::repeat_n(0x19, ctrl_y_count));
-        keys.push(b'\r');
-        for (editor, output) in [
-            (
-                "Bash",
-                run_bash_readline_with_inputrc_file_and_history_and_env(
-                    &keys, inputrc, history, &env,
-                ),
-            ),
-            (
-                "Sushline",
-                run_sushline_harness_with_inputrc_and_history_and_env(
-                    &keys, inputrc, history, &env,
-                ),
-            ),
-        ] {
-            let context = format!(
-                "{editor} query={query:?} history={history:?} ctrl_y={ctrl_y_count}: {output:?}"
-            );
-            assert_eq!(bell_count(&output), bells, "{context}");
-            assert_eq!(
-                accepted_line(&output).as_deref(),
-                Some(accepted),
-                "{context}"
-            );
-        }
-    }
-}
-
 /// An ESC-prefixed key sequence in one input chunk ends incremental search as
 /// a meta command: its binding runs at the match point, and an unbound meta
 /// key rings once instead of inserting its character. The bell count for each

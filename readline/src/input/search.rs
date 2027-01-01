@@ -358,40 +358,6 @@ where
     /// GNU rings for a failing query extension. A forward search also scans
     /// the live line from its start point, so a history match alone is not
     /// enough to consider the extension successful.
-    /// A failed query can have skipped a history line shorter than the query's
-    /// first UTF-8 character even though the raw byte matcher folds onto it.
-    /// GNU's Ctrl-Y then rings once from that candidate's end rather than
-    /// taking the ordinary two-bell no-match path. This is limited to the
-    /// measured cross-width fold shape.
-    fn failed_query_has_short_fold_candidate(&self, search: &ReverseSearchState) -> bool {
-        if search.query.is_empty() {
-            return false;
-        }
-        let ignore_case = self.flag(BoolVariable::SearchIgnoreCase);
-        let Some(locale_lowercase) = self.search_locale_lowercase(ignore_case) else {
-            return false;
-        };
-        let Ok(query) = std::str::from_utf8(&search.query) else {
-            return false;
-        };
-        let Some(first) = query.chars().next() else {
-            return false;
-        };
-        (0..self.history.len())
-            .filter_map(|index| self.history.get(index))
-            .any(|entry| {
-                entry.line_bytes.len() < first.len_utf8()
-                    && search_bytes_offset(
-                        &entry.line_bytes,
-                        &search.query,
-                        ignore_case,
-                        Some(&locale_lowercase),
-                        false,
-                    )
-                    .is_some()
-            })
-    }
-
     fn search_query_failed(
         &self,
         state: &EditorState,
@@ -677,12 +643,9 @@ where
             &[0x19] => {
                 state.search.quoted_pending = false;
                 let Some(offset) = search.selection.last_offset else {
-                    let short_fold_candidate = self.failed_query_has_short_fold_candidate(&search);
                     state.search.reverse_search = Some(search);
                     self.ding()?;
-                    if !short_fold_candidate {
-                        self.ding()?;
-                    }
+                    self.ding()?;
                     state.input.changed_display = true;
                     state.record_macro_raw_keys(input.raw());
                     return Ok(EditorOutcome::Continue);

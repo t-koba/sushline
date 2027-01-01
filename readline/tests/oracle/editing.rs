@@ -463,6 +463,23 @@ fn assert_batched_editing_cases(
     assert_batched_editing_cases_seeded(cwd, inputrc, env, &[], cases);
 }
 
+fn assert_batched_byte_cases_with_bells<'a>(
+    inputrc: &str,
+    cases: &[(&'a str, &'a [u8], &'a str, usize)],
+) {
+    let batched = cases
+        .iter()
+        .map(|(context, keys, expected, bells)| BatchedEditingCase {
+            context,
+            keys: keys.to_vec(),
+            expected: expected.as_bytes(),
+            expected_bells: Some(*bells),
+        })
+        .collect::<Vec<_>>();
+    let cwd = std::env::current_dir().expect("current directory");
+    assert_batched_editing_cases(&cwd, inputrc, &[], &batched);
+}
+
 /// Like `assert_batched_editing_cases`, with history seeded once before the
 /// reads.
 fn assert_batched_editing_cases_seeded(

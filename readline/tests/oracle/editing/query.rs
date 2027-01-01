@@ -1434,42 +1434,33 @@ fn bash_readline_and_sushline_repeat_folded_multibyte_search_occurrences() {
     }
     let inputrc = "set search-ignore-case on";
     let locale_env = [("LC_ALL", "C.UTF-8")];
-    for (history, bells) in [("äää", [0, 0, 1, 2]), ("ääää", [0, 0, 0, 1])] {
-        for (repeats, bells) in bells.into_iter().enumerate() {
-            let mut keys = b"\x12".to_vec();
-            keys.extend_from_slice("ÄÄ".as_bytes());
-            keys.extend(std::iter::repeat_n(0x12, repeats));
-            keys.push(b'\r');
-            let history = [history];
-            for (editor, output) in [
-                (
-                    "Bash",
-                    run_bash_readline_with_inputrc_file_and_history_and_env(
-                        &keys,
-                        inputrc,
-                        &history,
-                        &locale_env,
-                    ),
-                ),
-                (
-                    "Sushline",
-                    run_sushline_harness_with_inputrc_and_history_and_env(
-                        &keys,
-                        inputrc,
-                        &history,
-                        &locale_env,
-                    ),
-                ),
-            ] {
-                let context = format!("{editor} history={history:?} repeats={repeats}: {output:?}");
-                assert_eq!(
-                    accepted_line(&output).as_deref(),
-                    Some(history[0]),
-                    "{context}"
-                );
-                assert_eq!(bell_count(&output), bells, "{context}");
-            }
-        }
+    for (history, bells, context) in [
+        ("äää", [0, 0, 1, 2], "three-match folded search"),
+        ("ääää", [0, 0, 0, 1], "four-match folded search"),
+    ] {
+        let cases = bells
+            .into_iter()
+            .enumerate()
+            .map(|(repeats, expected_bells)| {
+                let mut keys = b"\x12".to_vec();
+                keys.extend_from_slice("ÄÄ".as_bytes());
+                keys.extend(std::iter::repeat_n(0x12, repeats));
+                keys.push(b'\r');
+                BatchedEditingCase {
+                    context,
+                    keys,
+                    expected: history.as_bytes(),
+                    expected_bells: Some(expected_bells),
+                }
+            })
+            .collect::<Vec<_>>();
+        assert_batched_editing_cases_seeded(
+            std::path::Path::new("/"),
+            inputrc,
+            &locale_env,
+            &[history],
+            &cases,
+        );
     }
 }
 
@@ -1485,48 +1476,34 @@ fn bash_readline_and_sushline_shrinking_fold_search_repeats() {
     }
     let inputrc = "set search-ignore-case on";
     let locale_env = [("LC_ALL", "C.UTF-8")];
-    for (query, history, bells) in [
-        ("İİ", "iii", [1, 2, 3, 4]),
-        ("İİ", "iiii", [0, 0, 1, 2]),
-        ("KK", "kkkk", [0, 1, 2, 3]),
+    for (query, history, bells, context) in [
+        ("İİ", "iii", [1, 2, 3, 4], "dotted-I over three i bytes"),
+        ("İİ", "iiii", [0, 0, 1, 2], "dotted-I over four i bytes"),
+        ("KK", "kkkk", [0, 1, 2, 3], "Kelvin sign over four k bytes"),
     ] {
-        for (repeats, bells) in bells.into_iter().enumerate() {
-            let mut keys = b"\x12".to_vec();
-            keys.extend_from_slice(query.as_bytes());
-            keys.extend(std::iter::repeat_n(0x12, repeats));
-            keys.push(b'\r');
-            let history = [history];
-            for (editor, output) in [
-                (
-                    "Bash",
-                    run_bash_readline_with_inputrc_file_and_history_and_env(
-                        &keys,
-                        inputrc,
-                        &history,
-                        &locale_env,
-                    ),
-                ),
-                (
-                    "Sushline",
-                    run_sushline_harness_with_inputrc_and_history_and_env(
-                        &keys,
-                        inputrc,
-                        &history,
-                        &locale_env,
-                    ),
-                ),
-            ] {
-                let context = format!(
-                    "{editor} query={query:?} history={history:?} repeats={repeats}: {output:?}"
-                );
-                assert_eq!(
-                    accepted_line(&output).as_deref(),
-                    Some(history[0]),
-                    "{context}"
-                );
-                assert_eq!(bell_count(&output), bells, "{context}");
-            }
-        }
+        let cases = bells
+            .into_iter()
+            .enumerate()
+            .map(|(repeats, expected_bells)| {
+                let mut keys = b"\x12".to_vec();
+                keys.extend_from_slice(query.as_bytes());
+                keys.extend(std::iter::repeat_n(0x12, repeats));
+                keys.push(b'\r');
+                BatchedEditingCase {
+                    context,
+                    keys,
+                    expected: history.as_bytes(),
+                    expected_bells: Some(expected_bells),
+                }
+            })
+            .collect::<Vec<_>>();
+        assert_batched_editing_cases_seeded(
+            std::path::Path::new("/"),
+            inputrc,
+            &locale_env,
+            &[history],
+            &cases,
+        );
     }
 }
 

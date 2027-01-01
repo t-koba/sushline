@@ -87,7 +87,7 @@ where
         // Once a query edit fails, later resolutions follow the ordinary
         // match rules; the edited-entry rule no longer applies.
         if !found {
-            search.origin.edited_entry_at_start = false;
+            search.edited_entry_at_start = false;
         }
         failed
     }
@@ -138,7 +138,7 @@ where
             search
                 .selection
                 .last_offset
-                .unwrap_or(search.origin.point)
+                .unwrap_or(search.origin_point)
                 .max(end(line_len(selected)))
         };
         search.scan.exhausted_draft_len = Some(draft);
@@ -195,7 +195,7 @@ where
             } else if matches!(search.direction, SearchDirection::Forward)
                 && search.origin.history_pos >= self.history.len()
             {
-                search.origin.point.min(state.buffer.len_bytes())
+                search.origin_point.min(state.buffer.len_bytes())
             } else {
                 0
             };
@@ -290,7 +290,7 @@ where
                 match_offsets_from_end(line, &search.query, ignore_case, locale_lowercase.as_ref())
                     .filter(|&offset| {
                         search.selection.history_index() != Some(search.origin.history_pos)
-                            || offset >= search.origin.point
+                            || offset >= search.origin_point
                     });
             if rank == 0 {
                 return offsets.last().unwrap_or(0);
@@ -313,13 +313,13 @@ where
             ignore_case,
             locale_lowercase.as_ref(),
             false,
-        ) && search.origin.point < first.saturating_add(search.query.len())
+        ) && search.origin_point < first.saturating_add(search.query.len())
         {
             // GNU's reverse byte scan walks back from the stored point, so
             // the last occurrence that starts at or before it wins. This
             // keeps an overlapping start at the point and falls back to the
             // first occurrence when the point is inside its extent.
-            let point = search.origin.point.min(line.len());
+            let point = search.origin_point.min(line.len());
             return match_offsets_from_end(
                 line,
                 &search.query,
@@ -391,7 +391,7 @@ where
             ignore_case,
             locale_lowercase.as_ref(),
         )
-        .any(|offset| offset >= search.origin.point)
+        .any(|offset| offset >= search.origin_point)
     }
 
     /// Bell count for a search key that leaves the query and selected match
@@ -550,7 +550,7 @@ where
                     state.original_line = search.origin.line.clone();
                 }
                 state.buffer = LineBuffer::from_bytes(search.origin.line);
-                state.buffer.set_point(search.origin.point);
+                state.buffer.set_point(search.origin_point);
                 state.history_entry_index = search.origin.history_entry_index;
                 state.undo = search.origin.undo;
                 state.after_non_kill_command();
@@ -1010,7 +1010,7 @@ where
                         &self.history,
                         &query,
                         search.direction,
-                        search.original_history_pos,
+                        search.origin.history_pos,
                     )
                 } else {
                     let ignore_case = self.flag(BoolVariable::SearchIgnoreCase);
@@ -1034,7 +1034,7 @@ where
                     // the next navigation starts from there.
                     self.recall_history_entry(state, index, line);
                 } else {
-                    self.history.set_pos(search.original_history_pos);
+                    self.history.set_pos(search.origin.history_pos);
                     self.ding()?;
                 }
                 state.search.memory.non_incremental = Some(query);
@@ -1046,10 +1046,10 @@ where
             // Vi treats ESC as query text, not an abort key.
             [0x1b] if search.vi => search.query.push(0x1b),
             [0x07 | 0x1b] => {
-                state.buffer = LineBuffer::from_bytes(search.original_line);
-                state.history_entry_index = search.original_history_entry_index;
-                state.undo = search.original_undo;
-                self.history.set_pos(search.original_history_pos);
+                state.buffer = LineBuffer::from_bytes(search.origin.line);
+                state.history_entry_index = search.origin.history_entry_index;
+                state.undo = search.origin.undo;
+                self.history.set_pos(search.origin.history_pos);
                 self.ding()?;
                 state.after_non_kill_command();
                 return Ok(EditorOutcome::Continue);

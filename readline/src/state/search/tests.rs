@@ -23,11 +23,11 @@ fn initial_forward_state(line: &str, query: &str, point: usize) -> ReverseSearch
     ReverseSearchState {
         query: query.as_bytes().to_vec(),
         direction: SearchDirection::Forward,
-        origin: SearchOrigin {
+        origin: SearchSnapshot {
             line: line.as_bytes().to_vec(),
-            point,
             ..Default::default()
         },
+        origin_point: point,
         ..Default::default()
     }
 }
@@ -40,7 +40,7 @@ fn initial_backward_search_matches_unsaved_line_before_history() {
     history.push("xabc");
     let mut unsaved = ReverseSearchState {
         query: b"abc".to_vec(),
-        origin: SearchOrigin {
+        origin: SearchSnapshot {
             line: b"abcabc".to_vec(),
             history_pos: history.entries().len(),
             ..Default::default()
@@ -76,7 +76,7 @@ fn initial_backward_search_matches_unsaved_line_before_history() {
 
     // An entry-owned line keeps the recalled history ordering.
     let mut recalled = ReverseSearchState {
-        origin: SearchOrigin {
+        origin: SearchSnapshot {
             history_entry_index: Some(2),
             ..unsaved.origin.clone()
         },

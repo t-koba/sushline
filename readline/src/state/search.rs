@@ -44,22 +44,39 @@ impl EditorState {
 pub(crate) struct ReverseSearchState {
     pub(crate) query: Vec<u8>,
     pub(crate) direction: SearchDirection,
-    pub(crate) origin: SearchOrigin,
+    pub(crate) origin: SearchSnapshot,
+    pub(crate) origin_point: usize,
+    /// The search began on a recalled entry whose edit was committed to
+    /// history; its first match still uses the displayed line and search point.
+    pub(crate) edited_entry_at_start: bool,
     pub(crate) selection: SearchSelection,
     pub(crate) scan: SearchScan,
     pub(crate) feedback: SearchFeedback,
 }
 
+/// State both history-search modes preserve to restore their starting edit.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct SearchOrigin {
+pub(crate) struct SearchSnapshot {
     pub(crate) line: Vec<u8>,
-    pub(crate) point: usize,
     pub(crate) history_pos: usize,
     pub(crate) history_entry_index: Option<usize>,
     pub(crate) undo: UndoState,
-    /// The search began on a recalled entry whose edit was committed to
-    /// history; its first match still uses the displayed line and search point.
-    pub(crate) edited_entry_at_start: bool,
+}
+
+impl SearchSnapshot {
+    pub(crate) fn capture(state: &EditorState, history_pos: usize) -> Self {
+        Self {
+            line: state.buffer.as_bytes().to_vec(),
+            history_pos,
+            history_entry_index: state.history_entry_index,
+            undo: state.undo.clone(),
+        }
+    }
+
+    pub(crate) fn shift_history_indices(&mut self, removed: usize) {
+        self.history_pos = self.history_pos.saturating_sub(removed);
+        self.history_entry_index = super::shifted_history_index(self.history_entry_index, removed);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,10 +142,7 @@ pub(crate) struct SearchFeedback {
 pub(crate) struct NonIncrementalSearchState {
     pub(crate) query: Vec<u8>,
     pub(crate) direction: SearchDirection,
-    pub(crate) original_line: Vec<u8>,
-    pub(crate) original_history_pos: usize,
-    pub(crate) original_history_entry_index: Option<usize>,
-    pub(crate) original_undo: UndoState,
+    pub(crate) origin: SearchSnapshot,
     /// True for vi `/`/`?` (prompts `/`/`?`, cursor-exclusive backward
     /// search); false for emacs non-incremental search (prompt `:`).
     pub(crate) vi: bool,
@@ -251,7 +265,7 @@ pub(crate) fn update_reverse_search_match(
         && let Some(offset) = line_match_offset(
             &search.origin.line,
             &search.query,
-            search.origin.point,
+            search.origin_point,
             from_end,
             ignore_case,
             locale_lowercase,
@@ -266,7 +280,7 @@ pub(crate) fn update_reverse_search_match(
     // its first reverse match is chosen from the displayed line and the
     // original point, not from the last occurrence in the stored entry.
     let edited_start = !on_draft
-        && search.origin.edited_entry_at_start
+        && search.edited_entry_at_start
         && !repeat
         && from_end
         && !search.query.is_empty()
@@ -275,7 +289,7 @@ pub(crate) fn update_reverse_search_match(
         && let Some(offset) = line_match_offset(
             &search.origin.line,
             &search.query,
-            search.origin.point,
+            search.origin_point,
             from_end,
             ignore_case,
             locale_lowercase,
@@ -292,7 +306,7 @@ pub(crate) fn update_reverse_search_match(
     if let Some(offset) = current {
         search.selection.last_offset = Some(offset);
         search.scan.failed_line = None;
-        search.origin.edited_entry_at_start = false;
+        search.edited_entry_at_start = false;
         return true;
     }
     let scan = |bound, exempt| {
@@ -414,7 +428,7 @@ pub(crate) fn update_reverse_search_match(
                 // or after that point it takes the first newer matching
                 // entry, falling back to the cursor entry only when no
                 // newer entry matches. Repeats keep their current start.
-                let point = search.origin.point.min(search.origin.line.len());
+                let point = search.origin_point.min(search.origin.line.len());
                 if search.origin.line.get(point..).is_some_and(|line| {
                     search_bytes_offset(line, &search.query, ignore_case, locale_lowercase, false)
                         .is_none()
@@ -440,7 +454,7 @@ pub(crate) fn update_reverse_search_match(
         search.scan.failed_line = None;
         // Leaving the starting entry ends the edited-entry rule: later query
         // edits and failed extensions use the ordinary match rules.
-        search.origin.edited_entry_at_start = false;
+        search.edited_entry_at_start = false;
         return true;
     }
     if !had_match || !repeat {

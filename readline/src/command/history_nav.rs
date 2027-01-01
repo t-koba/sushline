@@ -29,14 +29,9 @@ where
         self.discard_recalled_entry_undo(state);
         state.search.reverse_search = Some(ReverseSearchState {
             direction,
-            origin: SearchOrigin {
-                line: state.buffer.as_bytes().to_vec(),
-                point: state.buffer.point(),
-                history_pos: self.history.where_history(),
-                history_entry_index: state.history_entry_index,
-                undo: state.undo.clone(),
-                edited_entry_at_start,
-            },
+            origin: SearchSnapshot::capture(state, self.history.where_history()),
+            origin_point: state.buffer.point(),
+            edited_entry_at_start,
             ..Default::default()
         });
         state.kill.last_was_kill = false;
@@ -55,10 +50,7 @@ where
         state.search.non_incremental_search = Some(NonIncrementalSearchState {
             query: Vec::new(),
             direction,
-            original_line: state.buffer.as_bytes().to_vec(),
-            original_history_pos: self.history.where_history(),
-            original_history_entry_index: state.history_entry_index,
-            original_undo: state.undo.clone(),
+            origin: SearchSnapshot::capture(state, self.history.where_history()),
             vi,
         });
     }

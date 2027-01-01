@@ -1,16 +1,16 @@
 use super::*;
 
-/// Event-number advances and front trims an import would perform with the
-/// full set of records, without considering their payloads. A zero cap skips
-/// new records instead of assigning and then evicting their event numbers.
-fn import_trim_counts(
+/// Count new-entry trims for a full import, so suffix-only imports can
+/// restore the omitted count without retaining every record. A zero cap skips
+/// new entries instead of assigning and then evicting their event numbers.
+fn import_trim_count(
     initial_len: usize,
     imported: usize,
     stifle_cap: Option<usize>,
     import_cap: Option<usize>,
-) -> (usize, usize) {
+) -> usize {
     if imported == 0 || stifle_cap == Some(0) || import_cap == Some(0) {
-        return (0, initial_len);
+        return 0;
     }
     let appended_len = initial_len.saturating_add(imported);
     let (stifle_trims, resident_len) = match stifle_cap {
@@ -21,14 +21,13 @@ fn import_trim_counts(
         None => (0, appended_len),
     };
     let import_trims = import_cap.map_or(0, |cap| resident_len.saturating_sub(cap));
-    let trims = stifle_trims.saturating_add(import_trims);
-    (trims, trims)
+    stifle_trims.saturating_add(import_trims)
 }
 
 /// Effective retained limit for streaming dispatch: the import-side
 /// intersection of the per-call cap and the stifle cap.
 ///
-/// `import_trim_counts`/`enforce_max_len`/`push_entry` retain at most
+/// `import_trim_count`/`enforce_max_len`/`push_entry` retain at most
 /// `min(call_cap, stifle_cap)` entries (with `None` as infinity), so a
 /// suffix of that size carries the full result and the omitted prefix is
 /// restored through omit accounting. A finite effective limit selects the
@@ -518,15 +517,11 @@ impl History {
         retained: usize,
         max_entries: Option<usize>,
     ) {
-        let full_import = import_trim_counts(initial_len, total, self.max_entries, max_entries);
-        let suffix_import =
-            import_trim_counts(initial_len, retained, self.max_entries, max_entries);
-        self.event_base_offset = self
-            .event_base_offset
-            .saturating_add(full_import.0.saturating_sub(suffix_import.0));
-        self.front_trims = self
-            .front_trims
-            .saturating_add(full_import.1.saturating_sub(suffix_import.1));
+        let full_trims = import_trim_count(initial_len, total, self.max_entries, max_entries);
+        let suffix_trims = import_trim_count(initial_len, retained, self.max_entries, max_entries);
+        let omitted_trims = full_trims.saturating_sub(suffix_trims);
+        self.event_base_offset = self.event_base_offset.saturating_add(omitted_trims);
+        self.front_trims = self.front_trims.saturating_add(omitted_trims);
     }
 
     /// Import a retained Joined suffix with merge accounting: restore the

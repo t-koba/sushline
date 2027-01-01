@@ -317,16 +317,18 @@ fn truncate_file_preserves_noop_bytes_and_truncates_when_needed() {
 #[test]
 fn truncate_file_streams_across_buffers_with_exact_suffixes() {
     let (dir, path) = tmp_history_path();
-    let mut inputs = vec![vec![b'\n'; 20_000], vec![0xff; 40_000]];
-    // Put LF and CRLF boundaries on either side of the 64 KiB scan buffer,
-    // including a CRLF split across buffers; retain a long non-text tail too.
-    for prefix_len in (64 * 1024 - 2)..=(64 * 1024 + 2) {
-        let mut input = vec![b'x'; prefix_len];
-        input.extend_from_slice(b"\r\n#1700000000\r\n\ncommand\r\n");
-        input.extend(vec![0xff; 40_000]);
-        input.extend_from_slice(b"\0unterminated\r");
-        inputs.push(input);
-    }
+    let scan_buffer = 64 * 1024;
+    let mut tail = vec![0xff; 40_000];
+    tail.extend_from_slice(b"\0unterminated\r");
+    tail.resize(scan_buffer - 1, 0x80);
+    let mut boundary_input = b"discarded\nline one\nline two\npayload\r\n".to_vec();
+    boundary_input.extend_from_slice(&tail);
+    // The reverse scan's final chunk starts at the LF; its CR is the last
+    // byte of the preceding chunk. Varying the prefix would not move this
+    // boundary because the scan is anchored at EOF.
+    let boundary = boundary_input.len() - scan_buffer;
+    assert_eq!(&boundary_input[boundary - 1..boundary + 1], b"\r\n");
+    let inputs = vec![vec![b'\n'; 20_000], vec![0xff; 40_000], boundary_input];
     for input in inputs {
         let lf_count = input.iter().filter(|&&byte| byte == b'\n').count();
         for limit in [0, 1, 2, 3, lf_count, lf_count + 1, usize::MAX] {

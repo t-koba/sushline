@@ -1162,16 +1162,8 @@ const SIGINT_SIGNAL_INDEX: usize = 0; // SIGINT is first in READLINE_SIGNALS.
 static SIGWINCH_RECEIVED: AtomicBool = AtomicBool::new(false);
 // One slot per signal coalesces repeats without losing distinct signal kinds.
 #[cfg(unix)]
-static READLINE_SIGNALS_RECEIVED: [AtomicBool; 8] = [
-    AtomicBool::new(false),
-    AtomicBool::new(false),
-    AtomicBool::new(false),
-    AtomicBool::new(false),
-    AtomicBool::new(false),
-    AtomicBool::new(false),
-    AtomicBool::new(false),
-    AtomicBool::new(false),
-];
+static READLINE_SIGNALS_RECEIVED: [AtomicBool; READLINE_SIGNALS.len()] =
+    [const { AtomicBool::new(false) }; READLINE_SIGNALS.len()];
 #[cfg(unix)]
 static RAW_TERMINAL_ACTIVE: AtomicBool = AtomicBool::new(false);
 #[cfg(unix)]
@@ -1188,19 +1180,11 @@ static OLD_SIGWINCH_FLAGS: AtomicI32 = AtomicI32::new(0);
 static mut OLD_SIGWINCH_ACTION: std::mem::MaybeUninit<libc::sigaction> =
     std::mem::MaybeUninit::uninit();
 #[cfg(unix)]
-static mut OLD_SIGNAL_ACTIONS: [std::mem::MaybeUninit<libc::sigaction>; 8] =
-    [std::mem::MaybeUninit::uninit(); 8];
+static mut OLD_SIGNAL_ACTIONS: [std::mem::MaybeUninit<libc::sigaction>; READLINE_SIGNALS.len()] =
+    [std::mem::MaybeUninit::uninit(); READLINE_SIGNALS.len()];
 #[cfg(unix)]
-static OLD_SIGNAL_ACTION_SAVED: [AtomicBool; 8] = [
-    AtomicBool::new(false),
-    AtomicBool::new(false),
-    AtomicBool::new(false),
-    AtomicBool::new(false),
-    AtomicBool::new(false),
-    AtomicBool::new(false),
-    AtomicBool::new(false),
-    AtomicBool::new(false),
-];
+static OLD_SIGNAL_ACTION_SAVED: [AtomicBool; READLINE_SIGNALS.len()] =
+    [const { AtomicBool::new(false) }; READLINE_SIGNALS.len()];
 #[cfg(unix)]
 static SIGNAL_WAKE_READ_FD: AtomicI32 = AtomicI32::new(-1);
 #[cfg(unix)]

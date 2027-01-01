@@ -41,8 +41,9 @@
 ## Completion and large inputs
 
 - Completion handles long shared prefixes with less work, checks only
-  matching `PATH` entries for executability, and avoids extra filesystem calls
-  when directory-entry types are available. Exported completions retain typed
+  matching `PATH` entries for executability, reuses file metadata during
+  filename coloring, and avoids extra filesystem calls when directory-entry
+  types are available. Exported completions retain typed
   text when candidates have no common prefix. Hook-removed entries are skipped;
   NUL in a sort key selects byte order, labels keep trailing spaces, and
   nonfilename matches do not widen `visible-stats` columns. Case-insensitive

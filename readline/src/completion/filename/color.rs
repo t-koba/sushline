@@ -84,7 +84,7 @@ fn filesystem_file_color_class(metadata: &fs::Metadata) -> &'static str {
 
 #[cfg(unix)]
 fn filesystem_multihardlink_style(
-    path: &std::path::Path,
+    metadata: &fs::Metadata,
     colors: &LsColorSpec<'_>,
 ) -> Option<String> {
     // Measured GNU Readline 8.3 p6 `mh` scope: the lstat path has more than
@@ -92,9 +92,9 @@ fn filesystem_multihardlink_style(
     // visible link of an `ln=target` listing). A present non-empty `mh` wins
     // over the regular-file suffix/`fi` chain once classification reaches it,
     // while an absent, explicitly empty or reset-valued (`0`/`00`) `mh`
-    // falls through. Other file types never reach this helper.
+    // falls through. Other file types never reach this helper. Reuse the
+    // classification lstat rather than querying the same path again.
     use std::os::unix::fs::MetadataExt;
-    let metadata = path.symlink_metadata().ok()?;
     let file_type = metadata.file_type();
     if !(file_type.is_file() || file_type.is_symlink()) || metadata.nlink() <= 1 {
         return None;
@@ -109,17 +109,16 @@ fn filesystem_multihardlink_style(
 
 #[cfg(not(unix))]
 fn filesystem_multihardlink_style(
-    _path: &std::path::Path,
+    _metadata: &fs::Metadata,
     _colors: &LsColorSpec<'_>,
 ) -> Option<String> {
     None
 }
 
 #[cfg(unix)]
-fn filesystem_has_setgid_bit(path: &Path) -> bool {
+fn filesystem_has_setgid_bit(metadata: &fs::Metadata) -> bool {
     use std::os::unix::fs::PermissionsExt;
-    path.symlink_metadata()
-        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o2000 != 0)
+    metadata.is_file() && metadata.permissions().mode() & 0o2000 != 0
 }
 
 fn filesystem_directory_color_class(metadata: &fs::Metadata) -> &'static str {
@@ -340,21 +339,24 @@ pub(in crate::completion) fn filename_ls_color_code_from_spec(
         None => completion_replacement_path(word, replacement),
     };
     let path = path.as_deref();
+    let filesystem_metadata = match metadata {
+        Some(FilenameMetadata::Annotated(_)) => None,
+        _ => Some(path?.symlink_metadata().ok()?),
+    };
     let kind = match metadata {
         Some(FilenameMetadata::Annotated(kind)) => kind.color_class()?,
         _ => {
-            let path = path?;
-            let metadata = path.symlink_metadata().ok()?;
+            let metadata = filesystem_metadata.as_ref()?;
             let file_type = metadata.file_type();
             // Filesystem coloring keeps its own platform policy for executables.
             // Unix filesystem directories use sticky/other-writable mode bits
             // (tw/st/ow/di); other platforms and portable annotations stay di.
             if file_type.is_dir() {
-                filesystem_directory_color_class(&metadata)
+                filesystem_directory_color_class(metadata)
             } else if file_type.is_symlink() {
                 "ln"
             } else if file_type.is_file() {
-                filesystem_file_color_class(&metadata)
+                filesystem_file_color_class(metadata)
             } else {
                 CompletionFileKind::from_special_file_type(file_type).color_class()?
             }
@@ -387,7 +389,10 @@ pub(in crate::completion) fn filename_ls_color_code_from_spec(
         // `*suffix` for multi-link regular files, while an absent, explicitly
         // empty or reset-valued (`0`/`00`) `mh` falls back to the ordinary
         // regular-file handling below (suffix, then `fi`).
-        if let Some(multihardlink) = filesystem_multihardlink_style(path, colors) {
+        if let Some(multihardlink) = filesystem_metadata
+            .as_ref()
+            .and_then(|metadata| filesystem_multihardlink_style(metadata, colors))
+        {
             return Some(multihardlink);
         }
         return ls_color_regular_file_code_from_spec(
@@ -400,7 +405,9 @@ pub(in crate::completion) fn filename_ls_color_code_from_spec(
         // Measured GNU `ex` chain for filesystem executables: active verbatim,
         // inactive falls through to `mh` for multi-link files, then
         // suffix/`fi`; absent uses `01;32`.
-        let multihardlink = path.and_then(|path| filesystem_multihardlink_style(path, colors));
+        let multihardlink = filesystem_metadata
+            .as_ref()
+            .and_then(|metadata| filesystem_multihardlink_style(metadata, colors));
         return ls_color_executable_fallback_code_from_spec(
             colors,
             path.map(|path| path.as_os_str().as_encoded_bytes()),
@@ -410,14 +417,17 @@ pub(in crate::completion) fn filename_ls_color_code_from_spec(
     if kind == "su" {
         // Direct files use their own setgid bit when `su` is empty or reset.
         #[cfg(unix)]
-        let setgid = path.is_some_and(filesystem_has_setgid_bit);
+        let setgid = filesystem_metadata
+            .as_ref()
+            .is_some_and(filesystem_has_setgid_bit);
         #[cfg(not(unix))]
         let setgid = false;
-        let executable = path.is_some_and(|path| {
-            path.symlink_metadata()
-                .is_ok_and(|metadata| metadata_is_executable(&metadata))
-        });
-        let multihardlink = path.and_then(|path| filesystem_multihardlink_style(path, colors));
+        let executable = filesystem_metadata
+            .as_ref()
+            .is_some_and(metadata_is_executable);
+        let multihardlink = filesystem_metadata
+            .as_ref()
+            .and_then(|metadata| filesystem_multihardlink_style(metadata, colors));
         return filesystem_setuid_color_code(
             colors,
             setgid,
@@ -434,12 +444,13 @@ pub(in crate::completion) fn filename_ls_color_code_from_spec(
             // Measured GNU Readline 8.3 p6: inactive `sg` on a non-executable
             // file resolves as a regular file, skipping `ex` for the
             // suffix/`fi`/`mh` chain below.
-            let executable = path.is_some_and(|path| {
-                path.symlink_metadata()
-                    .is_ok_and(|metadata| metadata_is_executable(&metadata))
-            });
+            let executable = filesystem_metadata
+                .as_ref()
+                .is_some_and(metadata_is_executable);
             let path_bytes = path.map(|path| path.as_os_str().as_encoded_bytes());
-            let multihardlink = path.and_then(|path| filesystem_multihardlink_style(path, colors));
+            let multihardlink = filesystem_metadata
+                .as_ref()
+                .and_then(|metadata| filesystem_multihardlink_style(metadata, colors));
             if !executable && let Some(path_bytes) = path_bytes {
                 return ls_color_regular_file_code_from_spec(
                     colors,
@@ -491,7 +502,9 @@ pub(in crate::completion) fn filename_ls_color_code_from_spec(
         // (plain `fi`, or an inactive `ex`/`su`/`sg` class) uses an active
         // `mh` style. Active or built-in target classes, the `or` orphan
         // path above, and other target kinds keep their existing styles.
-        let link_multihardlink = path.and_then(|path| filesystem_multihardlink_style(path, colors));
+        let link_multihardlink = filesystem_metadata
+            .as_ref()
+            .and_then(|metadata| filesystem_multihardlink_style(metadata, colors));
         if let Some(mode_color) = target_mode.and_then(|mode| {
             filesystem_symlink_target_mode_color_code(
                 colors,

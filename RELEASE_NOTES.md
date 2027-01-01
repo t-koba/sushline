@@ -27,14 +27,16 @@
   Ending a search no longer turns the next key into Meta input or carries
   partial UTF-8 into later queries. Ctrl-V quotes Ctrl-C in searches and
   named commands without changing signal handling.
-- History navigation preserves drafts and live undo state. Unchanged entries
-  are not rewritten, and changing an entry's bytes clears stale undo data;
-  undo also stops before removing mismatched recalled text. Repeated
-  `history-search-backward` skips unrelated drafts, and `Meta-.` skips missing
-  arguments on later repeats. History files stream multiline reads, failed
-  loads preserve existing history, and reverting a joined range import no
-  longer duplicates continuations. Locked append/truncate operations recheck
-  their target; Unix appends honor umask and preserve existing permissions.
+- History navigation preserves drafts and live undo state. Recalled entries
+  remain editable with `revert-all-at-newline` off; turn it on to undo those
+  edits when a line is accepted. Unchanged entries are not rewritten, and
+  changing an entry's bytes clears stale undo data; undo also stops before
+  removing mismatched recalled text. Repeated `history-search-backward` skips
+  unrelated drafts, and `Meta-.` skips missing arguments on later repeats.
+  History files stream multiline reads, failed loads preserve existing history,
+  and reverting a joined range import no longer duplicates continuations.
+  Locked append/truncate operations recheck their target; Unix appends honor
+  umask and preserve existing permissions.
 
 ## Completion and large inputs
 

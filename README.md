@@ -152,9 +152,12 @@ policy, outside the editing operations.
 Each read starts history navigation and search at the unsaved end, like GNU
 `readline()`: the editor resets the cursor at read start, before startup hooks
 run, regardless of where the previous read left it or any between-read
-placement. With automatic history insertion and `revert-all-at-newline` off,
-you can inspect `editor.history().where_history()` after acceptance to see the
-selected entry until the next read begins.
+placement. `revert-all-at-newline` is off by default, so edits to recalled
+entries remain in the backend even if later navigation or search selects
+another entry. Set it on in inputrc to undo modified entries when a line is
+accepted. With automatic history insertion and the default setting, you can
+inspect `editor.history().where_history()` after acceptance to see the selected
+entry until the next read begins.
 
 ### Key bindings and inputrc
 

@@ -341,6 +341,14 @@ pub(super) fn sushline_harness_command() -> CommandBuilder {
     command
 }
 
+pub(super) fn sushline_completion_command(inputrc: impl AsRef<str>) -> CommandBuilder {
+    let mut command = sushline_harness_command();
+    command.env("SUSHLINE_INPUTRC", inputrc.as_ref());
+    command.env("SUSHLINE_PROMPT", READY_PROMPT);
+    command.env("SUSHLINE_HISTORY", "");
+    command
+}
+
 pub(super) fn run_bash_readline_eof_with_inputrc(keys: &[u8], inputrc: &str) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("inputrc");

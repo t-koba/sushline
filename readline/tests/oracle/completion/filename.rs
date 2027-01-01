@@ -40,10 +40,7 @@ set page-completions off"#;
         "SUSHLINE_ACCEPTED:",
     );
 
-    let mut sushline = sushline_harness_command();
-    sushline.env("SUSHLINE_INPUTRC", inputrc);
-    sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
-    sushline.env("SUSHLINE_HISTORY", "");
+    let sushline = sushline_completion_command(inputrc);
     let sushline = run_pty_steps_then_resize_until(
         sushline,
         &steps,
@@ -1851,10 +1848,7 @@ fn complete_filename_quotes_line_feed_filenames_like_bash_5_3() {
         )
     };
     let run_sushline = |keys: &[u8], inputrc: &str| {
-        let mut command = sushline_harness_command();
-        command.env("SUSHLINE_INPUTRC", inputrc);
-        command.env("SUSHLINE_PROMPT", READY_PROMPT);
-        command.env("SUSHLINE_HISTORY", "");
+        let mut command = sushline_completion_command(inputrc);
         command.env("SUSHLINE_ACCEPTED_HEX", "1");
         command.env("LC_ALL", "C");
         command.env("HOME", &home_path);
@@ -3571,10 +3565,7 @@ set page-completions off"#;
                 "BASH_READLINE_HEX:",
             );
 
-            let mut sushline_command = sushline_harness_command();
-            sushline_command.env("SUSHLINE_INPUTRC", inputrc);
-            sushline_command.env("SUSHLINE_PROMPT", READY_PROMPT);
-            sushline_command.env("SUSHLINE_HISTORY", "");
+            let mut sushline_command = sushline_completion_command(inputrc);
             sushline_command.env("SUSHLINE_ACCEPTED_HEX", "1");
             sushline_command.env("LC_ALL", "C");
             let sushline = run_pty_in_dir_with_size_raw_until(

@@ -179,10 +179,7 @@ set page-completions off"#;
             &home,
             &root.path().join("history"),
         );
-        let mut sushline = sushline_harness_command();
-        sushline.env("SUSHLINE_INPUTRC", inputrc);
-        sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
-        sushline.env("SUSHLINE_HISTORY", "");
+        let sushline = sushline_completion_command(inputrc);
         let expected = if typed_after_answer {
             format!("{line}n")
         } else {
@@ -259,10 +256,7 @@ set page-completions on"#,
             &home,
             &root.path().join("history"),
         );
-        let mut sushline = sushline_harness_command();
-        sushline.env("SUSHLINE_INPUTRC", inputrc);
-        sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
-        sushline.env("SUSHLINE_HISTORY", "");
+        let sushline = sushline_completion_command(inputrc);
         for (name, command) in [("Bash", bash), ("Sushline", sushline)] {
             let raw = run_pty_steps_in_dir_with_size_raw_until_count(
                 command,
@@ -332,10 +326,7 @@ set page-completions on"#
             &home,
             &root.path().join("history"),
         );
-        let mut sushline = sushline_harness_command();
-        sushline.env("SUSHLINE_INPUTRC", inputrc);
-        sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
-        sushline.env("SUSHLINE_HISTORY", "");
+        let sushline = sushline_completion_command(inputrc);
         for (name, command) in [("Bash", bash), ("Sushline", sushline)] {
             let raw = run_pty_steps_in_dir_with_size_raw_until_count(
                 command,
@@ -425,10 +416,7 @@ set page-completions off"#
                 &home,
                 &root.path().join("history"),
             );
-            let mut sushline = sushline_harness_command();
-            sushline.env("SUSHLINE_INPUTRC", &inputrc);
-            sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
-            sushline.env("SUSHLINE_HISTORY", "");
+            let sushline = sushline_completion_command(&inputrc);
             for (name, command) in [("Bash", bash), ("Sushline", sushline)] {
                 let raw = run_pty_steps_in_dir_with_size_raw_until_count(
                     command,
@@ -486,10 +474,7 @@ set page-completions on"#;
             &home,
             &root.path().join("history"),
         );
-        let mut sushline = sushline_harness_command();
-        sushline.env("SUSHLINE_INPUTRC", inputrc);
-        sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
-        sushline.env("SUSHLINE_HISTORY", "");
+        let sushline = sushline_completion_command(inputrc);
         for (editor, mut command) in [("Bash", bash), ("Sushline", sushline)] {
             command.env("TERM", "xterm-256color");
             command.cwd(&cwd);
@@ -558,10 +543,7 @@ set print-completions-horizontally off"#;
             &home,
             &root.path().join("history"),
         );
-        let mut sushline = sushline_harness_command();
-        sushline.env("SUSHLINE_INPUTRC", inputrc);
-        sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
-        sushline.env("SUSHLINE_HISTORY", "");
+        let sushline = sushline_completion_command(inputrc);
         for (editor, mut command) in [("Bash", bash), ("Sushline", sushline)] {
             command.cwd(&cwd);
             let output = run_pty_steps_then_resize_until(
@@ -638,10 +620,7 @@ set completion-display-width 21"#;
             &home,
             &root.path().join("history"),
         );
-        let mut sushline = sushline_harness_command();
-        sushline.env("SUSHLINE_INPUTRC", inputrc);
-        sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
-        sushline.env("SUSHLINE_HISTORY", "");
+        let sushline = sushline_completion_command(inputrc);
         for (editor, mut command) in [("Bash", bash), ("Sushline", sushline)] {
             command.cwd(&cwd);
             let output = run_pty_with_size(command, keys.as_bytes(), size);
@@ -695,10 +674,7 @@ set print-completions-horizontally on"#;
             &home,
             &root.path().join("history"),
         );
-        let mut sushline = sushline_harness_command();
-        sushline.env("SUSHLINE_INPUTRC", inputrc);
-        sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
-        sushline.env("SUSHLINE_HISTORY", "");
+        let sushline = sushline_completion_command(inputrc);
         for (editor, mut command) in [("Bash", bash), ("Sushline", sushline)] {
             command.cwd(&cwd);
             command.env("COLUMNS", "21");
@@ -749,10 +725,7 @@ set print-completions-horizontally on"#;
         &root.path().join("home"),
         &root.path().join("history"),
     );
-    let mut sushline = sushline_harness_command();
-    sushline.env("SUSHLINE_INPUTRC", inputrc);
-    sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
-    sushline.env("SUSHLINE_HISTORY", "");
+    let sushline = sushline_completion_command(inputrc);
     for (editor, mut command) in [("Bash", bash), ("Sushline", sushline)] {
         command.cwd(&cwd);
         command.env("COLUMNS", "40");

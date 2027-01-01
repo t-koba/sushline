@@ -125,10 +125,7 @@ fn bash_readline_and_sushline_page_filename_completions_at_narrow_terminal_size(
         }
 
         let (bash, _bash_inputrc_dir) = bash_readline_with_inputrc_and_env_command(&inputrc, &[]);
-        let mut sushline = sushline_harness_command();
-        sushline.env("SUSHLINE_INPUTRC", &inputrc);
-        sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
-        sushline.env("SUSHLINE_HISTORY", "");
+        let sushline = sushline_completion_command(&inputrc);
 
         for (implementation, command) in [("bash", bash), ("sushline", sushline)] {
             // A relative prefix keeps the input on one row. At the pager, `z`
@@ -232,10 +229,7 @@ set page-completions on"#;
             &home,
             &root.path().join("history"),
         );
-        let mut sushline = sushline_harness_command();
-        sushline.env("SUSHLINE_INPUTRC", inputrc);
-        sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
-        sushline.env("SUSHLINE_HISTORY", "");
+        let sushline = sushline_completion_command(inputrc);
 
         for (name, command) in [("Bash", bash), ("Sushline", sushline)] {
             let output = run_pty_steps_with_size_until(command, &steps, size, "SUSHLINE_ACCEPTED:");
@@ -308,10 +302,7 @@ set page-completions on"#;
         "SUSHLINE_ACCEPTED:",
     );
 
-    let mut sushline = sushline_harness_command();
-    sushline.env("SUSHLINE_INPUTRC", inputrc);
-    sushline.env("SUSHLINE_PROMPT", READY_PROMPT);
-    sushline.env("SUSHLINE_HISTORY", "");
+    let sushline = sushline_completion_command(inputrc);
     let sushline = run_pty_steps_then_resize_until(
         sushline,
         &steps,

@@ -75,9 +75,11 @@
 ## Terminal signals
 
 - Unix terminal signal events stay with their owning terminal through mode
-  restoration, re-entry and saved-handler delivery. Another built-in terminal
-  cannot consume them in between, and pending resize notifications stay with
-  the terminal that caught them. Repeated signals of one kind can coalesce.
+  restoration, re-entry, saved-handler delivery and acknowledgement. At read
+  end, the terminal handoff releases ownership without an extra raw-mode cycle;
+  another built-in terminal cannot consume an event in between. Pending resize
+  notifications stay with the terminal that caught them; repeated signals of
+  one kind can coalesce.
 
 ## Completion and large inputs
 

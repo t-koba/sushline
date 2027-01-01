@@ -1108,7 +1108,7 @@ mod terminal_signal_options {
     }
 
     #[test]
-    fn delivered_signal_stays_owned_through_restore_and_acknowledgement() {
+    fn delivered_signal_handoff_releases_lease_without_reentry() {
         let output = run_pty_probe(
             "terminal_signal_options::delivered_signal_ownership_child_probe",
             DELIVERED_SIGNAL_OWNERSHIP_PROBE_ENV,
@@ -1167,8 +1167,12 @@ mod terminal_signal_options {
         assert_eq!(unsafe { libc::raise(libc::SIGTERM) }, 0);
         assert_eq!(INTERRUPTED_SIGTERM_CALLS.load(Ordering::SeqCst), 1);
         first.acknowledge_signal(libc::SIGTERM);
-        first.enter_raw_mode().unwrap();
-        first.restore_mode().unwrap();
+        assert_eq!(
+            second.enter_raw_mode().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock,
+            "acknowledgement alone must not transfer ownership while a read may continue"
+        );
+        first.redeliver_pending_signals().unwrap();
         second.enter_raw_mode().unwrap();
         assert_eq!(
             second.read_event(Some(Duration::ZERO)).unwrap(),
@@ -1189,8 +1193,12 @@ mod terminal_signal_options {
         assert_eq!(unsafe { libc::raise(libc::SIGTERM) }, 0);
         assert_eq!(INTERRUPTED_SIGTERM_CALLS.load(Ordering::SeqCst), 2);
         first.acknowledge_signal(libc::SIGTERM);
-        first.enter_raw_mode().unwrap();
-        first.restore_mode().unwrap();
+        assert_eq!(
+            second.enter_raw_mode().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock,
+            "acknowledgement alone must not transfer ownership while a read may continue"
+        );
+        first.redeliver_pending_signals().unwrap();
         second.enter_raw_mode().unwrap();
         second.restore_mode().unwrap();
         assert_eq!(INTERRUPTED_SIGTERM_CALLS.load(Ordering::SeqCst), 2);

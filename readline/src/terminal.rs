@@ -232,13 +232,19 @@ pub trait TerminalIo {
     /// The editor calls this after restoring terminal mode and invoking the
     /// saved action. A backend that retained the same event during restoration
     /// can acknowledge it here; unrelated pending events must remain available.
+    /// Acknowledgement alone does not hand off terminal ownership: a continuing
+    /// read may re-enter raw mode, while a read that ends calls
+    /// [`Self::redeliver_pending_signals`].
     fn acknowledge_signal(&mut self, _signal: i32) {}
     /// Re-delivers caught signals that remain when terminal ownership ends.
     ///
     /// The editor calls this after successful mode restoration at read cleanup
-    /// or suspension. The default is a no-op for backends that do not retain
-    /// caught signals. Implementations must not re-deliver while raw mode is
-    /// active.
+    /// or suspension. The built-in Unix [`Terminal`] also releases its
+    /// process-wide lease here, including when every signal was already
+    /// acknowledged and none remain to be re-delivered. A continuing read
+    /// re-enters raw mode instead of calling this handoff. The default is a
+    /// no-op for backends that do not retain caught signals. Implementations
+    /// must not re-deliver while raw mode is active.
     fn redeliver_pending_signals(&mut self) -> io::Result<()> {
         Ok(())
     }

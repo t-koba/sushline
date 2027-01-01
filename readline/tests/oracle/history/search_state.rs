@@ -1710,15 +1710,8 @@ fn bash_readline_and_sushline_exchange_with_unset_mark() {
     ] {
         let bash = run_bash_readline_with_inputrc_file_and_history(keys, "", &history);
         let sushline = run_sushline_harness_with_inputrc_and_history(keys, "", &history);
-        for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-            let context = format!("{editor} {label} keys={keys:?}\n{output}");
-            assert_eq!(
-                accepted_line(output).as_deref(),
-                Some(expected),
-                "{context}"
-            );
-            assert_eq!(bell_count(output), 0, "{context}");
-        }
+        let context = format!("{label} keys={keys:?}");
+        assert_bash_sushline_line_and_bells(&context, expected, 0, &bash, &sushline);
     }
 }
 
@@ -1741,15 +1734,8 @@ fn bash_and_sushline_ring_on_redundant_history_extreme_navigation() {
     ] {
         let bash = run_bash_readline_with_inputrc_file_and_history(keys, "", entries);
         let sushline = run_sushline_harness_with_inputrc_and_history(keys, "", entries);
-        for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-            let context = format!("{editor}: keys={keys:?} history={entries:?}: {output}");
-            assert_eq!(
-                accepted_line(output).as_deref(),
-                Some(expected),
-                "{context}"
-            );
-            assert_eq!(bell_count(output), bells, "{context}");
-        }
+        let context = format!("keys={keys:?} history={entries:?}");
+        assert_bash_sushline_line_and_bells(&context, expected, bells, &bash, &sushline);
     }
 }
 
@@ -1775,15 +1761,8 @@ fn bash_and_sushline_ring_on_redundant_previous_history() {
     ] {
         let bash = run_bash_readline_with_inputrc_file_and_history(keys, "", entries);
         let sushline = run_sushline_harness_with_inputrc_and_history(keys, "", entries);
-        for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-            let context = format!("{editor}: keys={keys:?} history={entries:?}: {output}");
-            assert_eq!(
-                accepted_line(output).as_deref(),
-                Some(expected),
-                "{context}"
-            );
-            assert_eq!(bell_count(output), bells, "{context}");
-        }
+        let context = format!("keys={keys:?} history={entries:?}");
+        assert_bash_sushline_line_and_bells(&context, expected, bells, &bash, &sushline);
     }
 }
 
@@ -1852,17 +1831,9 @@ fn bash_and_sushline_fetch_history_counts_follow_the_cursor() {
         let keys = keys.as_bytes();
         let bash = run_bash_readline_with_inputrc_file_and_history(keys, binding, entries);
         let sushline = run_sushline_harness_with_inputrc_and_history(keys, binding, entries);
-        for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-            let context = format!(
-                "{editor}: prefix={prefix:?} arg={arg:?} suffix={suffix:?} history={entries:?}: {output}"
-            );
-            assert_eq!(
-                accepted_line(output).as_deref(),
-                Some(expected),
-                "{context}"
-            );
-            assert_eq!(bell_count(output), 0, "{context}");
-        }
+        let context =
+            format!("prefix={prefix:?} arg={arg:?} suffix={suffix:?} history={entries:?}");
+        assert_bash_sushline_line_and_bells(&context, expected, 0, &bash, &sushline);
     }
 }
 
@@ -1933,15 +1904,8 @@ fn bash_and_sushline_vi_fetch_history_out_of_range_counts_ring() {
         let keys = keys.as_bytes();
         let bash = run_bash_readline_with_inputrc_file_and_history(keys, inputrc, &history);
         let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, &history);
-        for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-            let context = format!("{editor} navigation={navigation:?} count={count:?}: {output}");
-            assert_eq!(
-                accepted_line(output).as_deref(),
-                Some(expected),
-                "{context}"
-            );
-            assert_eq!(bell_count(output), bells, "{context}");
-        }
+        let context = format!("navigation={navigation:?} count={count:?}");
+        assert_bash_sushline_line_and_bells(&context, expected, bells, &bash, &sushline);
     }
 
     // A typed line is not a history entry: an excessive count rings but
@@ -1977,11 +1941,8 @@ fn bash_and_sushline_vi_fetch_history_empty_history_explicit_one_rings() {
         let keys = keys.as_bytes();
         let bash = run_bash_readline_with_inputrc_file_and_history(keys, inputrc, &empty);
         let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, &empty);
-        for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-            let context = format!("{editor} count={count:?}: {output}");
-            assert_eq!(accepted_line(output).as_deref(), Some("X"), "{context}");
-            assert_eq!(bell_count(output), bells, "{context}");
-        }
+        let context = format!("count={count:?}");
+        assert_bash_sushline_line_and_bells(&context, "X", bells, &bash, &sushline);
     }
 }
 
@@ -2156,15 +2117,7 @@ fn bash_and_sushline_pin_history_size_reload_trim_during_navigation() {
         let sushline = run_sushline_harness_with_reloaded_inputrc_and_history(
             keys, initial, reloaded, &history,
         );
-        for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-            let context = format!("{label} {editor}: {output}");
-            assert_eq!(
-                accepted_line(output).as_deref(),
-                Some(expected),
-                "{context}"
-            );
-            assert_eq!(bell_count(output), 0, "{context}");
-        }
+        assert_bash_sushline_line_and_bells(label, expected, 0, &bash, &sushline);
     }
 }
 
@@ -2303,15 +2256,7 @@ fn bash_readline_and_sushline_reverse_search_typed_unsaved_line_point_and_repeat
     ] {
         let bash = run_bash_readline_with_bindings_and_history(keys, "", history);
         let sushline = run_sushline_harness_with_inputrc_and_history(keys, "", history);
-        for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-            let context = format!("{desc}: {editor}: {output}");
-            assert_eq!(
-                accepted_line(output).as_deref(),
-                Some(expected),
-                "{context}"
-            );
-            assert_eq!(bell_count(output), bells, "{context}");
-        }
+        assert_bash_sushline_line_and_bells(desc, expected, bells, &bash, &sushline);
     }
 }
 
@@ -2343,11 +2288,7 @@ fn bash_readline_and_sushline_reverse_search_skips_unsaved_line_when_match_follo
     let keys = b"xabc\x01\x12abc\r";
     let bash = run_bash_readline_with_bindings_and_history(keys, "", &history);
     let sushline = run_sushline_harness_with_inputrc_and_history(keys, "", &history);
-    for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-        let context = format!("no_history_match: {editor}: {output}");
-        assert_eq!(accepted_line(output).as_deref(), Some("xabc"), "{context}");
-        assert_eq!(bell_count(output), 3, "{context}");
-    }
+    assert_bash_sushline_line_and_bells("no_history_match", "xabc", 3, &bash, &sushline);
 }
 
 /// GNU falls back to an unsaved current line when forward search starts at the

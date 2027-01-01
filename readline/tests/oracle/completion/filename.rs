@@ -3793,3 +3793,39 @@ fn filename_completion_redraw_respects_locale_output_meta_defaults_for_invalid_b
         }
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn bash_readline_and_sushline_complete_common_prefix_after_escaped_spaces() {
+    let root = tempfile::tempdir().expect("completion root");
+    let cwd = root.path();
+    let nested = cwd.join("a b").join("c d e");
+    fs::create_dir_all(&nested).expect("create nested completion directory");
+    for name in ["10._f", "10._g"] {
+        fs::write(nested.join(name), b"").expect("write completion candidate");
+    }
+    let inputrc = "set show-all-if-ambiguous on\nset page-completions off";
+    let keys = b"ls a\\ b/c\\ d\\ e/10\t\r";
+
+    let bash = run_bash_readline_with_inputrc_file_and_env_in_dir(keys, inputrc, &[], cwd);
+    let sushline = run_sushline_harness_with_inputrc_and_env_in_dir(keys, inputrc, &[], cwd);
+    let expected = Some("ls a\\ b/c\\ d\\ e/10._".to_owned());
+
+    assert_eq!(
+        accepted_line(&bash),
+        expected,
+        "Bash should add the unquoted common prefix before listing matches:\n{bash}"
+    );
+    assert_eq!(
+        accepted_line(&sushline),
+        expected,
+        "Sushline should add the unquoted common prefix before listing matches:\n{sushline}"
+    );
+    for candidate in ["10._f", "10._g"] {
+        assert!(bash.contains(candidate), "Bash omitted {candidate}: {bash}");
+        assert!(
+            sushline.contains(candidate),
+            "Sushline omitted {candidate}: {sushline}"
+        );
+    }
+}

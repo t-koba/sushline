@@ -253,27 +253,10 @@ pub enum HistoryNulPolicy {
     TruncateAtNul,
 }
 
-/// Selection policy for history-file range reads and loads only.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum HistoryRangePolicy {
-    /// Equal bounds select one physical command position; reversed bounds
-    /// select through EOF. This is Sushline's previous default; select it
-    /// explicitly to keep that behavior.
-    Sushline,
-    /// Match the pinned GNU Readline 8.3 patch-level-6 range-edge fixtures:
-    /// equal/reversed bounds select at most one command position, stopping at
-    /// a timestamp boundary at FROM. Forward ranges and explicit suffixes
-    /// (`None`) are unchanged. This is the default. This is not a general GNU
-    /// compatibility guarantee; the timestamped, plain-file, and blank-line
-    /// matrix is in `history/tests/history.rs`.
-    #[default]
-    GnuReadline83,
-}
-
 /// Read-side history-file policies. Defaults preserve NUL bytes, use the
-/// `#` timestamp marker, group one entry per physical line, use the GNU
-/// Readline 8.3 patch-level-6 range selection, and never trigger the
-/// multiline flip. These options do not affect file writing.
+/// `#` timestamp marker, group one entry per physical line, and never trigger
+/// the multiline flip. Range selection is defined by the range methods, not
+/// these options; these options do not affect file writing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct HistoryReadOptions {
     /// How physical command lines are grouped into entries.
@@ -306,8 +289,6 @@ pub struct HistoryReadOptions {
     /// keeps three untimestamped commands there). Explicit records are
     /// preserved.
     pub timestamp_marker: Option<u8>,
-    /// How equal/reversed range bounds select lines. Ignored by full-file APIs.
-    pub range_policy: HistoryRangePolicy,
     /// Policy for default-file reads and loads when no home-directory
     /// environment value is available. Ignored by explicit-path operations.
     /// Defaults to [`HistoryHomeUnsetPolicy::CurrentDirectory`].

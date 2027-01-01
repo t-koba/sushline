@@ -1,7 +1,10 @@
 ## Upgrading
 
 - `history::expansion::command_words` now yields borrowed byte slices; use
-  `history_tokenize` for owned words. If you list every `Config` field, add
+  `history_tokenize` for owned words. `HistoryRangePolicy` and
+  `HistoryReadOptions::range_policy` are removed: range calls now include FROM
+  and exclude TO; equal bounds are empty, and a reversed TO or `None` reads
+  through EOF. If you list every `Config` field, add
   `paren_blink_timeout` (default 500 ms); its setter accepts `Duration::ZERO`
   to show matching-parenthesis motion without a pause.
 

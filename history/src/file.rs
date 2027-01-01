@@ -1,7 +1,6 @@
 use super::{
     History, HistoryAppendOptions, HistoryEntry, HistoryHomeUnsetPolicy, HistoryMultiline,
-    HistoryNulPolicy, HistoryRangePolicy, HistoryReadOptions, HistoryWriteOptions,
-    current_unix_seconds,
+    HistoryNulPolicy, HistoryReadOptions, HistoryWriteOptions, current_unix_seconds,
 };
 use std::collections::VecDeque;
 use std::ffi::OsString;

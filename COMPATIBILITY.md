@@ -720,10 +720,10 @@ full/external writes do not. `sync_data` is explicit; full writes/truncation use
 replacement; Unix writes follow symlinks and replace regular targets with mode
 `0600`, while `preserve_symlink_target_mode=true` keeps a symlink target mode (pinned GNU `0644`).
 Truncation counts physical LF lines including blank/timestamp records; nonzero limits retain an unterminated
-tail; no-LF empties at limit zero and preserves at one. Forward `FROM < TO` ranges count physical command
-lines (blank lines yes, timestamps no) excluding `TO`; `HistoryRangePolicy::GnuReadline83` is p6 default;
-`Sushline` keeps equal/reversed-through-EOF edges. Loads follow `History::multiline_entries`; plain timestamp
-writing follows `History::write_timestamps`, with `HistoryWriteOptions`/`HistoryAppendOptions` overrides.
+tail; no-LF empties at limit zero and preserves at one. Range bounds count physical command lines (blank lines
+yes, timestamps no); FROM is included, TO is excluded, equal bounds are empty, and TO below FROM reads through
+EOF. Loads follow `History::multiline_entries`; plain timestamp writing follows `History::write_timestamps`,
+with `HistoryWriteOptions`/`HistoryAppendOptions` overrides.
 Unset Unix `HOME`: `read_default_file()` defaults `./.history`; `HistoryHomeUnsetPolicy::NoFile` matches
 pinned `read_history(NULL)` (empty/unchanged); present-empty `HOME` selects `.history` (`HistoryReadOptions::home_unset_policy`). `HistoryReadOptions::nul_policy` defaults
 `HistoryNulPolicy::Preserve`; `HistoryNulPolicy::TruncateAtNul` matches pinned `one\nignored\0tail\n`, both
@@ -814,10 +814,11 @@ serialize across threads/processes; waiting appends revalidate and update the cu
 Only append/truncate coordinate; full writes and external writers do not. Appends are not crash-atomic and
 default to no synchronization. `HistoryAppendOptions::sync_data` requests `File::sync_data()` after writes
 before lock release (before close elsewhere); metadata/parent directory may stay unsynchronized and new-path
-crash durability is not guaranteed. Multiline, range, and NUL policies are configurable; ranged imports
-default to the pinned GNU 8.3-p6 edge matrix with explicit Sushline opt-out (see History API/tests). Present
-`HOME` wins; missing on Windows uses `USERPROFILE`, then `HOMEDRIVE`/`HOMEPATH`; with no source the path
-may be relative, with no GNU equivalence claimed.
+crash durability is not guaranteed. Multiline and NUL handling are configurable; range reads use one contract:
+FROM is included, TO is excluded, equal bounds are empty, and a reversed TO reads through EOF. GNU 8.3-p6
+produces different timestamp-boundary results for equal/reversed bounds; Sushline does not reproduce that
+patch-level behavior. Present `HOME` wins; missing on Windows uses `USERPROFILE`, then `HOMEDRIVE`/`HOMEPATH`;
+with no source the path may be relative, with no GNU equivalence claimed.
 
 ## Non-goals and evidence
 

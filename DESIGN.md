@@ -779,15 +779,8 @@ explicitly selecting `#` recognizes it as timestamp metadata.
 `read_file_with_multiline`, `load_file_with_multiline`,
 `read_file_range_with_multiline` and `load_file_range_with_multiline` entry
 points take the grouping policy. The options-taking APIs also allow an explicit
-timestamp marker. The default range policy is the pinned GNU
-Readline 8.3 patch-level-6 edge behavior described by the public
-`HistoryRangePolicy` rustdoc and exercised by the range-policy matrix in
-`history/tests/history.rs`: equal/reversed bounds select at most one command
-position, stopping at a timestamp boundary at FROM. The options-taking range
-read/load APIs also accept `HistoryReadOptions::range_policy` with
-`HistoryRangePolicy::Sushline` to keep the previous equal-position and
-reversed-through-EOF selection. Forward ranges and explicit `None` suffixes
-are unchanged. Full-file imports ignore this option.
+timestamp marker and NUL policy. Range reads and loads share one physical-line
+selection implementation; range selection is not an options policy.
 The editor can add accepted lines automatically when configured, but long-term
 save timing remains controlled by the embedder.
 

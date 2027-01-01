@@ -775,7 +775,6 @@ fn range_nul_truncation_counts_blank_physical_lines_in_bounds() {
     fs::write(&path, b"before\n\0hidden\nafter\nlast\n").unwrap();
     let options = HistoryReadOptions {
         nul_policy: HistoryNulPolicy::TruncateAtNul,
-        range_policy: HistoryRangePolicy::GnuReadline83,
         ..HistoryReadOptions::default()
     };
     let history = History::read_file_range_with_options(&path, 1, Some(3), options).unwrap();

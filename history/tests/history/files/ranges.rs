@@ -353,16 +353,9 @@ fn reads_history_file_ranges_and_controls_timestamp_writes() {
         vec!["two".to_string(), "three".to_string()]
     );
 
-    let reversed_range = History::read_file_range_with_options(
-        &path,
-        1,
-        Some(0),
-        HistoryReadOptions {
-            range_policy: HistoryRangePolicy::Sushline,
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    let reversed_range =
+        History::read_file_range_with_multiline(&path, 1, Some(0), HistoryMultiline::PerLine)
+            .unwrap();
     assert_eq!(
         reversed_range
             .entries()
@@ -414,7 +407,7 @@ fn finite_ranges_preserve_carriers_and_grouping_at_crlf_boundaries() {
         // The #1 carrier A was discarded. The block must still use
         // timestamped Joined rules: trim boundary blanks, do not inherit
         // the timestamp, and emit an empty entry only for a one-line cut.
-        (2, Some(2), &[], &[("", None)]),
+        (2, Some(2), &[], &[]),
         (2, Some(4), &[("B", None)], &[("B", None)]),
         (
             2,
@@ -434,7 +427,7 @@ fn finite_ranges_preserve_carriers_and_grouping_at_crlf_boundaries() {
             &[("C", Some(b"#3" as &[u8]))],
             &[("C", Some(b"#3" as &[u8]))],
         ),
-        (6, Some(6), &[], &[("", None)]),
+        (6, Some(6), &[], &[]),
         (
             5,
             Some(8),
@@ -516,7 +509,7 @@ fn finite_plain_joined_ranges_keep_blanks_and_later_timestamp_text() {
     fs::write(&path, b"\r\nA\r\n#2\r\n\r\nB\r\nfragment").unwrap();
     for (from, to, expected) in [
         (1, 3, Some("A\n#2")),
-        (2, 2, Some("#2")),
+        (2, 2, None),
         (3, 4, Some("")),
         (1, 5, Some("A\n#2\n\nB")),
         (4, 9, Some("B")),
@@ -599,21 +592,8 @@ fn suffix_timestamped_ranges_preserve_carriers_and_grouping() {
                     (HistoryMultiline::PerLine, per_line),
                     (HistoryMultiline::Joined, joined),
                 ] {
-                    let history = if to.is_none() {
-                        History::read_file_range_with_multiline(&path, from, to, mode).unwrap()
-                    } else {
-                        History::read_file_range_with_options(
-                            &path,
-                            from,
-                            to,
-                            HistoryReadOptions {
-                                multiline: mode,
-                                range_policy: HistoryRangePolicy::Sushline,
-                                ..Default::default()
-                            },
-                        )
-                        .unwrap()
-                    };
+                    let history =
+                        History::read_file_range_with_multiline(&path, from, to, mode).unwrap();
                     let actual: Vec<_> = history
                         .entries()
                         .iter()
@@ -647,21 +627,8 @@ fn suffix_plain_ranges_preserve_blanks_and_timestamp_text() {
                 (HistoryMultiline::PerLine, per_line.clone()),
                 (HistoryMultiline::Joined, joined.clone()),
             ] {
-                let history = if to.is_none() {
-                    History::read_file_range_with_multiline(&path, from, to, mode).unwrap()
-                } else {
-                    History::read_file_range_with_options(
-                        &path,
-                        from,
-                        to,
-                        HistoryReadOptions {
-                            multiline: mode,
-                            range_policy: HistoryRangePolicy::Sushline,
-                            ..Default::default()
-                        },
-                    )
-                    .unwrap()
-                };
+                let history =
+                    History::read_file_range_with_multiline(&path, from, to, mode).unwrap();
                 let actual: Vec<_> = history
                     .entries()
                     .iter()
@@ -674,212 +641,6 @@ fn suffix_plain_ranges_preserve_blanks_and_timestamp_text() {
                 assert_eq!(actual, expected, "{from}..{to:?} {mode:?}");
             }
         }
-    }
-}
-
-#[test]
-fn range_policy_matches_the_pinned_gnu_readline_8_3_p6_matrix() {
-    // Exact entry projections asserted by the history range probe in ci.yml,
-    // not measurements against an arbitrary installed GNU version.
-    use HistoryMultiline::{Joined, PerLine};
-    use HistoryRangePolicy::{GnuReadline83, Sushline};
-    assert_eq!(HistoryReadOptions::default().range_policy, GnuReadline83);
-    let (dir, path) = tmp_history_path();
-    let check = |multiline, from, to, sushline: &[&str], gnu: &[&str]| {
-        for (range_policy, expected) in [(Sushline, sushline), (GnuReadline83, gnu)] {
-            let options = HistoryReadOptions {
-                multiline,
-                range_policy,
-                ..Default::default()
-            };
-            let read =
-                History::read_file_range_with_options(&path, from, Some(to), options).unwrap();
-            let label = format!("{multiline:?} {range_policy:?} ({from},{to})");
-            assert_eq!(
-                read.entries().iter().map(|e| e.line()).collect::<Vec<_>>(),
-                expected,
-                "{label}"
-            );
-            if range_policy == GnuReadline83 {
-                let convenience =
-                    History::read_file_range_with_multiline(&path, from, Some(to), multiline)
-                        .unwrap();
-                assert_eq!(read.entries(), convenience.entries(), "{label}");
-                // Fresh defaults carry wt=false, so default ranges stay PerLine
-                // even for leading-stamped files (GNU s3); they match explicit
-                // PerLine only.
-                if multiline == PerLine {
-                    let simple = History::read_file_range(&path, from, Some(to)).unwrap();
-                    assert_eq!(read.entries(), simple.entries(), "{label}");
-                }
-            }
-            for cap in [None, Some(1)] {
-                let mut loaded = History::new();
-                loaded
-                    .load_file_range_with_options(&path, from, Some(to), cap, options)
-                    .unwrap();
-                let start = read.len().saturating_sub(cap.unwrap_or(usize::MAX));
-                assert!(
-                    loaded
-                        .entries()
-                        .iter()
-                        .eq(read.entries().iter().skip(start)),
-                    "{label}"
-                );
-                if range_policy == GnuReadline83 {
-                    let mut convenience = History::new();
-                    convenience
-                        .load_file_range_with_multiline(&path, from, Some(to), cap, multiline)
-                        .unwrap();
-                    assert_eq!(loaded.entries(), convenience.entries(), "{label}");
-                    // Fresh default loads carry wt=false and ml=0, so they stay
-                    // PerLine; they match explicit PerLine only.
-                    if multiline == PerLine {
-                        let mut simple = History::new();
-                        simple.load_file_range(&path, from, Some(to), cap).unwrap();
-                        assert_eq!(loaded.entries(), simple.entries(), "{label}");
-                    }
-                }
-            }
-        }
-    };
-
-    fs::write(&path, "#1700000000\nA0\nA1\n#1700000001\nB0\nB1\nB2\n").unwrap();
-    check(PerLine, 0, 3, &["A0", "A1", "B0"], &["A0", "A1", "B0"]);
-    check(Joined, 0, 3, &["A0\nA1", "B0"], &["A0\nA1", "B0"]);
-    check(PerLine, 0, 0, &["A0"], &[]);
-    check(PerLine, 2, 2, &["B0"], &[]);
-    check(PerLine, 2, 1, &["B0", "B1", "B2"], &[]);
-    check(PerLine, 5, 9, &[], &[]);
-    check(PerLine, 3, 9, &["B1", "B2"], &["B1", "B2"]);
-    // Joined grouping applies to Sushline's equal-position selection too.
-    let joined_equal = History::read_file_range_with_options(
-        &path,
-        3,
-        Some(3),
-        HistoryReadOptions {
-            multiline: Joined,
-            range_policy: Sushline,
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        joined_equal
-            .entries()
-            .iter()
-            .map(|e| e.line())
-            .collect::<Vec<_>>(),
-        vec!["B1"]
-    );
-
-    fs::write(&path, "C0\nC1\nC2\nC3\n").unwrap();
-    check(Joined, 0, 3, &["C0\nC1\nC2"], &["C0\nC1\nC2"]);
-    check(PerLine, 0, 0, &["C0"], &["C0"]);
-    check(PerLine, 2, 2, &["C2"], &["C2"]);
-    check(PerLine, 2, 1, &["C2", "C3"], &["C2"]);
-    check(PerLine, 4, 9, &[], &[]);
-    check(PerLine, 2, 9, &["C2", "C3"], &["C2", "C3"]);
-
-    fs::write(&path, "A0\n#1700000000\nB0\n").unwrap();
-    check(
-        PerLine,
-        0,
-        3,
-        &["A0", "#1700000000", "B0"],
-        &["A0", "#1700000000", "B0"],
-    );
-
-    for (contents, joined_suffix, joined_from_blank) in [
-        (
-            "#1700000000\nA0\n\nA1\n#1700000001\nB0\nB1\n",
-            vec!["A1", "B0\nB1"],
-            vec!["A1", "B0\nB1"],
-        ),
-        (
-            "A0\n\nA1\nB0\nB1\n",
-            vec!["A1\nB0\nB1"],
-            vec!["\nA1\nB0\nB1"],
-        ),
-    ] {
-        fs::write(&path, contents).unwrap();
-        for multiline in [PerLine, Joined] {
-            let forward: &[&str] = if multiline == PerLine {
-                &["A0", "A1"]
-            } else {
-                &["A0\n\nA1"]
-            };
-            let blank: &[&str] = if multiline == PerLine { &[] } else { &[""] };
-            let suffix: &[&str] = if multiline == PerLine {
-                &["A1", "B0", "B1"]
-            } else {
-                &joined_suffix
-            };
-            check(multiline, 0, 3, forward, forward);
-            check(multiline, 1, 1, blank, blank);
-            check(multiline, 2, 1, suffix, &["A1"]);
-            let from_blank: &[&str] = if multiline == PerLine {
-                suffix
-            } else {
-                &joined_from_blank
-            };
-            check(multiline, 1, 0, from_blank, blank);
-            check(multiline, 1, 2, blank, blank);
-        }
-    }
-}
-
-#[test]
-fn range_policy_does_not_change_full_file_imports_or_explicit_suffixes() {
-    let (dir, path) = tmp_history_path();
-    for contents in [
-        "#1700000000\nA0\n\nA1\n#1700000001\nB0\nB1\n",
-        "A0\n\nA1\nB0\nB1\n",
-    ] {
-        fs::write(&path, contents).unwrap();
-        for multiline in [HistoryMultiline::PerLine, HistoryMultiline::Joined] {
-            let sushline = HistoryReadOptions {
-                multiline,
-                range_policy: HistoryRangePolicy::Sushline,
-                ..Default::default()
-            };
-            let gnu = HistoryReadOptions {
-                multiline,
-                range_policy: HistoryRangePolicy::GnuReadline83,
-                ..Default::default()
-            };
-            assert_eq!(
-                HistoryReadOptions::default().range_policy,
-                HistoryRangePolicy::GnuReadline83
-            );
-            let full = History::read_file_with_options(&path, sushline).unwrap();
-            assert_eq!(
-                History::read_file_with_options(&path, gnu)
-                    .unwrap()
-                    .entries(),
-                full.entries()
-            );
-            for cap in [None, Some(0), Some(1)] {
-                let mut expected = History::new();
-                expected.push("existing");
-                let mut loaded = expected.clone();
-                expected
-                    .load_file_with_options(&path, cap, sushline)
-                    .unwrap();
-                loaded.load_file_with_options(&path, cap, gnu).unwrap();
-                assert_eq!(loaded.entries(), expected.entries());
-            }
-            for from in [0, 1, 2, 5] {
-                let expected =
-                    History::read_file_range_with_options(&path, from, None, sushline).unwrap();
-                let read = History::read_file_range_with_options(&path, from, None, gnu).unwrap();
-                assert_eq!(read.entries(), expected.entries());
-                let convenience =
-                    History::read_file_range_with_multiline(&path, from, None, multiline).unwrap();
-                assert_eq!(convenience.entries(), expected.entries());
-            }
-        }
-        assert_eq!(fs::read_to_string(&path).unwrap(), contents);
     }
 }
 
@@ -949,26 +710,24 @@ fn joined_blank_only_ranges_preserve_one_untimestamped_entry() {
     ] {
         let path = dir.path().join(name);
         fs::write(&path, contents).unwrap();
-        for to in [1, 2] {
-            let per_line = History::read_file_range_with_multiline(
-                &path,
-                1,
-                Some(to),
-                HistoryMultiline::PerLine,
-            )
-            .unwrap();
-            assert!(per_line.entries().is_empty(), "{name}: to={to}");
-            let joined = History::read_file_range_with_multiline(
-                &path,
-                1,
-                Some(to),
-                HistoryMultiline::Joined,
-            )
-            .unwrap();
-            assert_eq!(joined.entries().len(), 1, "{name}: to={to}");
-            assert!(joined.entries()[0].line_bytes.is_empty(), "{name}: to={to}");
-            assert_eq!(joined.entries()[0].timestamp, None, "{name}: to={to}");
-        }
+        let empty =
+            History::read_file_range_with_multiline(&path, 1, Some(1), HistoryMultiline::Joined)
+                .unwrap();
+        assert!(empty.entries().is_empty(), "{name}: equal bounds");
+
+        let joined =
+            History::read_file_range_with_multiline(&path, 1, Some(2), HistoryMultiline::Joined)
+                .unwrap();
+        assert_eq!(joined.entries().len(), 1, "{name}: blank-only range");
+        assert!(
+            joined.entries()[0].line_bytes.is_empty(),
+            "{name}: blank-only range"
+        );
+        assert_eq!(
+            joined.entries()[0].timestamp,
+            None,
+            "{name}: blank-only range"
+        );
     }
 
     let mut loaded = History::new();
@@ -994,105 +753,6 @@ fn timestamped_joined_ranges_do_not_create_entries_for_multiple_blanks() {
         History::read_file_range_with_multiline(&path, 1, Some(3), HistoryMultiline::Joined)
             .unwrap();
     assert!(joined.entries().is_empty());
-}
-
-#[test]
-fn explicit_sushline_range_edges_at_blank_physical_lines() {
-    let dir = tempfile::tempdir().unwrap();
-    let lines = |path: &std::path::Path, from, to, multiline| {
-        History::read_file_range_with_options(
-            path,
-            from,
-            Some(to),
-            HistoryReadOptions {
-                multiline,
-                range_policy: HistoryRangePolicy::Sushline,
-                ..Default::default()
-            },
-        )
-        .unwrap()
-        .entries()
-        .iter()
-        .map(|entry| entry.line().into_owned())
-        .collect::<Vec<_>>()
-    };
-
-    // Per-line selection at blank physical lines.
-    for (name, contents, after_blank, from_blank_to_eof) in [
-        (
-            "timestamped",
-            "#1700000000\nA0\n\nA1\n#1700000001\nB0\nB1\n",
-            "A1",
-            vec!["A1", "B0", "B1"],
-        ),
-        ("plain", "C0\n\nC1\nC2\n", "C1", vec!["C1", "C2"]),
-    ] {
-        let path = dir.path().join(name);
-        fs::write(&path, contents).unwrap();
-        assert!(
-            lines(&path, 1, 1, HistoryMultiline::PerLine).is_empty(),
-            "{name}: equal blank-line bound"
-        );
-        assert_eq!(
-            lines(&path, 1, 3, HistoryMultiline::PerLine),
-            vec![after_blank],
-            "{name}: forward from blank"
-        );
-        assert_eq!(
-            lines(&path, 1, 0, HistoryMultiline::PerLine),
-            from_blank_to_eof,
-            "{name}: reversed bounds from blank"
-        );
-        assert_eq!(
-            lines(&path, 2, 1, HistoryMultiline::PerLine),
-            from_blank_to_eof,
-            "{name}: reversed bounds ending at blank"
-        );
-        assert_eq!(
-            lines(&path, 2, 2, HistoryMultiline::PerLine),
-            vec![after_blank],
-            "{name}: equal nonblank bound"
-        );
-    }
-
-    // Joined grouping at the same edges.
-    for (name, contents, reversed_to_eof) in [
-        (
-            "timestamped",
-            "#1700000000\nA0\n\nA1\n#1700000001\nB0\nB1\n",
-            vec!["A1", "B0\nB1"],
-        ),
-        ("plain", "A0\n\nA1\nB0\nB1\n", vec!["A1\nB0\nB1"]),
-    ] {
-        let path = dir.path().join(name);
-        fs::write(&path, contents).unwrap();
-        let blank = vec![""];
-        assert_eq!(
-            lines(&path, 1, 1, HistoryMultiline::Joined),
-            blank,
-            "{name}: equal blank-line bound"
-        );
-        assert_eq!(
-            lines(&path, 1, 2, HistoryMultiline::Joined),
-            blank,
-            "{name}: exclusive TO leaves blank only"
-        );
-        assert_eq!(
-            lines(&path, 2, 1, HistoryMultiline::Joined),
-            reversed_to_eof,
-            "{name}: TO blank"
-        );
-        let from_blank = if name == "plain" {
-            vec!["\nA1\nB0\nB1"]
-        } else {
-            reversed_to_eof
-        };
-        assert_eq!(
-            lines(&path, 1, 0, HistoryMultiline::Joined),
-            from_blank,
-            "{name}: FROM blank"
-        );
-    }
 }
 
 #[test]
@@ -1128,24 +788,11 @@ fn range_bounds_count_physical_command_lines() {
         vec![(Some(b"#1700000001" as &[u8]), "next".to_string())]
     );
 
-    // Equal bounds select the command line at FROM under explicit Sushline
-    // selection, and a TO below FROM leaves the range open to the end of the
-    // file.
-    let sushline = HistoryReadOptions {
-        range_policy: HistoryRangePolicy::Sushline,
-        ..Default::default()
-    };
-    let equal = History::read_file_range_with_options(&path, 2, Some(2), sushline).unwrap();
-    assert_eq!(
-        equal
-            .entries()
-            .iter()
-            .map(|entry| (entry.timestamp.as_deref(), entry.line().into_owned()))
-            .collect::<Vec<_>>(),
-        vec![(None, "line two".to_string())]
-    );
+    // Equal bounds are empty; a reversed bound reads from FROM through EOF.
+    let equal = History::read_file_range(&path, 2, Some(2)).unwrap();
+    assert!(equal.entries().is_empty());
 
-    let reversed = History::read_file_range_with_options(&path, 2, Some(1), sushline).unwrap();
+    let reversed = History::read_file_range(&path, 2, Some(1)).unwrap();
     assert_eq!(
         reversed
             .entries()

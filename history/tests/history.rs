@@ -12,7 +12,7 @@ use history::expansion::{
 };
 use history::{
     History, HistoryAppendOptions, HistoryBackend, HistoryDirection, HistoryEntry,
-    HistoryMultiline, HistoryNulPolicy, HistoryRangePolicy, HistoryReadOptions, HistoryUndoEntry,
+    HistoryMultiline, HistoryNulPolicy, HistoryReadOptions, HistoryUndoEntry,
 };
 
 #[path = "history/expansion.rs"]

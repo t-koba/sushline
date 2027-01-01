@@ -155,8 +155,7 @@ impl History {
     /// line of the file is a marker-plus-digits record for
     /// [`HistoryReadOptions::timestamp_marker`], the fresh counter flips to 1
     /// before grouping; otherwise it stays 0. Grouping still follows the
-    /// caller `multiline` unchanged. The range policy is ignored for
-    /// full-file reads and loads; `timestamp_marker` controls which record
+    /// caller `multiline` unchanged. `timestamp_marker` controls which record
     /// prefix is recognized and, for an explicitly selected marker
     /// (`Some(b'#')` or another nonzero marker), which generated
     /// `<marker><current Unix seconds>` timestamps fill entries without an
@@ -204,15 +203,10 @@ impl History {
     /// tested FROM<TO cases (see the paired range fixtures in
     /// `history/tests/history.rs`).
     ///
-    /// FROM below TO makes TO exclusive. Equal and reversed bounds follow the
-    /// pinned GNU History 8.3 patch-level-6 edge fixtures: they select at most
-    /// one command position, stopping at a timestamp boundary at FROM, which
-    /// may be blank and produce no entry. Forward ranges and explicit suffixes
-    /// (`None`) are unchanged. Select `HistoryRangePolicy::Sushline` explicitly
-    /// to keep the previous Sushline rule (equal bounds select the physical
-    /// position at FROM; TO below FROM retains entries through EOF). This read
-    /// does not change the file; pass `None` for an explicit suffix. The paired
-    /// edge fixtures are in `history/tests/history.rs`.
+    /// Ordered bounds are half-open: FROM is included and TO is excluded.
+    /// Equal bounds select nothing; TO below FROM, like `None`, reads through
+    /// EOF. Bounds count physical command lines, including blanks that carry no entry;
+    /// timestamp records are metadata and do not count.
     pub fn read_file_range(
         path: impl AsRef<Path>,
         from: usize,
@@ -244,20 +238,17 @@ impl History {
         )
     }
 
-    /// Read a range with explicit grouping, NUL and range-selection policies.
+    /// Read a range with explicit grouping and NUL policies.
     ///
-    /// Bounds and grouping follow [`Self::read_file_range`]; the default
-    /// `HistoryRangePolicy::GnuReadline83` matches the pinned GNU 8.3
-    /// patch-level-6 edge fixtures, while `HistoryRangePolicy::Sushline`
-    /// keeps the previous equal-position and reversed-through-EOF selection.
-    /// Lines made blank by NUL truncation still count toward the bounds.
+    /// Bounds and grouping follow [`Self::read_file_range`]. Lines made blank
+    /// by NUL truncation still count toward the bounds.
     pub fn read_file_range_with_options(
         path: impl AsRef<Path>,
         from: usize,
         to: Option<usize>,
         options: HistoryReadOptions,
     ) -> io::Result<Self> {
-        let selection = Selection::new(Some((from, to)), options.range_policy);
+        let selection = Selection::new(Some((from, to)));
         Self::read_selection(path.as_ref(), selection, options)
     }
 
@@ -369,8 +360,7 @@ impl History {
     /// Uses the post-transition grouping of [`Self::load_file`] (Joined when
     /// the post-transition counter is nonzero, otherwise PerLine; the
     /// file-leading peek applies regardless of `from`) and bound semantics of
-    /// [`Self::read_file_range`], including the pinned GNU 8.3 patch-level-6
-    /// edge selection by default. This imports selected entries into `self`;
+    /// [`Self::read_file_range`]. This imports selected entries into `self`;
     /// `max_entries` is applied after grouping.
     pub fn load_file_range(
         &mut self,
@@ -411,7 +401,7 @@ impl History {
         )
     }
 
-    /// Load a range with explicit grouping, NUL and range policies, retaining at most
+    /// Load a range with explicit grouping and NUL policies, retaining at most
     /// `max_entries` entries after import. When
     /// [`HistoryReadOptions::write_timestamps`] is set and the first physical
     /// line of the file is a marker-plus-digits record for
@@ -419,9 +409,7 @@ impl History {
     /// before grouping (peek at file line 1 regardless of `from`); grouping
     /// still follows the caller `multiline`, and the counter is assigned the
     /// post-transition value on success. Bounds and grouping follow
-    /// [`Self::read_file_range_with_options`], including the GNU 8.3
-    /// patch-level-6 edge default and the explicit `HistoryRangePolicy::Sushline`
-    /// opt-out; the cap applies after grouping.
+    /// [`Self::read_file_range_with_options`]; the cap applies after grouping.
     pub fn load_file_range_with_options(
         &mut self,
         path: impl AsRef<Path>,
@@ -455,7 +443,7 @@ impl History {
         // Even a suffix can switch the default grouping based on file line one.
         let lines = HistoryLines::new(file, options)?;
         let ml_after = self.transitioned_counter(options.write_timestamps, lines.leading_timestamp);
-        let selection = Selection::new(range, options.range_policy);
+        let selection = Selection::new(range);
         if explicit.is_none() && ml_after != 0 {
             options.multiline = HistoryMultiline::Joined;
         }
@@ -593,24 +581,20 @@ impl History {
 pub(super) struct Selection {
     from: usize,
     end: Option<usize>,
-    stop_at_start: bool,
+    empty: bool,
     ranged: bool,
 }
 
 impl Selection {
-    fn new(range: Option<(usize, Option<usize>)>, policy: HistoryRangePolicy) -> Self {
+    fn new(range: Option<(usize, Option<usize>)>) -> Self {
         let Some((from, to)) = range else {
             return Self::default();
         };
-        let stop_at_start =
-            policy == HistoryRangePolicy::GnuReadline83 && to.is_some_and(|end| end <= from);
-        let end = to
-            .filter(|&end| stop_at_start || end >= from)
-            .map(|end| end.max(from.saturating_add(1)));
         Self {
             from,
-            end,
-            stop_at_start,
+            // A reversed TO is the documented read-through-EOF sentinel.
+            end: to.filter(|&end| end >= from),
+            empty: to == Some(from),
             ranged: true,
         }
     }
@@ -810,13 +794,16 @@ fn scan_records(
     keep_bytes: bool,
     mut emit: impl FnMut(&mut Vec<u8>, Option<Vec<u8>>),
 ) -> io::Result<bool> {
+    if selection.empty {
+        return Ok(false);
+    }
     if multiline == HistoryMultiline::PerLine {
         let mut commands = 0usize;
         let mut current_timestamp = None;
         lines.scan(|line| match line {
             HistoryLine::Timestamp(timestamp) => {
                 current_timestamp = Some(timestamp);
-                !(selection.stop_at_start && commands == selection.from)
+                true
             }
             HistoryLine::Command(line) => {
                 if !line.is_empty() {
@@ -835,10 +822,12 @@ fn scan_records(
     let mut first_unmarked = false;
     let mut block = JoinedBlock::default();
     let mut commands = 0usize;
-    let single = selection.end.is_some_and(|end| end - selection.from == 1);
+    let single = selection
+        .end
+        .is_some_and(|end| end.checked_sub(selection.from) == Some(1));
     let mut flush = |block: &mut JoinedBlock| {
-        // A one-position range selecting a timestamped blank emits one
-        // empty entry without the stamp, not a plain continuation.
+        // A one-line range selecting a timestamped blank is an empty entry,
+        // but an empty range itself is handled before scanning.
         if block.started || (single && block.pending_blanks != 0) {
             first_unmarked |= block.timestamp.is_none();
             let stamp = block
@@ -856,7 +845,7 @@ fn scan_records(
                 bytes: std::mem::take(&mut block.bytes),
                 ..Default::default()
             };
-            !(selection.stop_at_start && commands == selection.from)
+            true
         }
         HistoryLine::Command(line) => {
             if commands < selection.from {

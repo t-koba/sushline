@@ -84,7 +84,8 @@ def run():
         subprocess.run(
             [
                 "cargo", "test", "--locked", "-p", "sushline-readline", "--test", "oracle",
-                "oracle_root::inputrc::bash_readline_and_sushline_match_crlf_set_value_and_lf_control",
+                "oracle_root::inputrc::variables::"
+                "bash_readline_and_sushline_match_crlf_set_value_and_lf_control",
                 "--", "--exact",
             ],
             env=env, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

@@ -2574,24 +2574,42 @@ fn menu_completion_respects_explicit_append_character_inside_quotes() {
 }
 
 #[test]
-fn completion_sort_removes_duplicate_replacements_even_when_display_differs() {
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut hooks = OptionCompletion {
-        options: CompletionOptions::default(),
-        candidates: vec![
-            CompletionCandidate::new(b"same".to_vec(), Some("zeta".to_string())),
-            CompletionCandidate::plain(b"other".to_vec()),
-            CompletionCandidate::new(b"same".to_vec(), Some("alpha".to_string())),
-        ],
-    };
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.load_inputrc_str("\"\\C-o\": insert-completions")
-        .unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(result, ReadlineResult::Line(b"same other ".to_vec()));
+fn completion_deduplication_respects_sort_options() {
+    // Replacement identity, not display labels, controls deduplication; with
+    // `nosort`, the first occurrence is the one that survives.
+    let cases = [
+        (
+            "default sorting",
+            CompletionOptions::default(),
+            vec![
+                CompletionCandidate::new(b"same".to_vec(), Some("zeta".to_string())),
+                CompletionCandidate::plain(b"other".to_vec()),
+                CompletionCandidate::new(b"same".to_vec(), Some("alpha".to_string())),
+            ],
+            b"same other ".as_slice(),
+        ),
+        (
+            "nosort",
+            CompletionOptions {
+                nosort: true,
+                ..Default::default()
+            },
+            vec![
+                CompletionCandidate::plain(b"beta".to_vec()),
+                CompletionCandidate::plain(b"alpha".to_vec()),
+                CompletionCandidate::plain(b"beta".to_vec()),
+            ],
+            b"beta alpha ".as_slice(),
+        ),
+    ];
+    for (mode, options, candidates, expected) in cases {
+        let mut hooks = OptionCompletion {
+            options,
+            candidates,
+        };
+        let result = completion_line(b"", "insert-completions", &mut hooks);
+        assert_eq!(result, ReadlineResult::Line(expected.to_vec()), "{mode}");
+    }
 }
 
 #[test]
@@ -2627,30 +2645,6 @@ fn completion_can_preserve_duplicate_replacements_with_distinct_display_text() {
     let output = &editor.terminal().out;
     assert!(output.contains("first label"), "{output:?}");
     assert!(output.contains("second label"), "{output:?}");
-}
-
-#[test]
-fn completion_nosort_preserves_first_occurrence_but_still_removes_duplicates() {
-    let terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(vec![0x0f]),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    let mut hooks = OptionCompletion {
-        options: CompletionOptions {
-            nosort: true,
-            ..Default::default()
-        },
-        candidates: vec![
-            CompletionCandidate::plain(b"beta".to_vec()),
-            CompletionCandidate::plain(b"alpha".to_vec()),
-            CompletionCandidate::plain(b"beta".to_vec()),
-        ],
-    };
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.load_inputrc_str("\"\\C-o\": insert-completions")
-        .unwrap();
-    let result = line.read_line(Prompt::new("> "), &mut hooks).unwrap();
-    assert_eq!(result, ReadlineResult::Line(b"beta alpha ".to_vec()));
 }
 
 #[test]

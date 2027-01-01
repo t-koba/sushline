@@ -533,53 +533,95 @@ fn pre_input_bind_api_for_keymap_leaves_dispatch_in_base_map() {
 }
 
 #[test]
-fn pre_input_exact_byte_cutoffs_apply_before_input() {
+fn pre_input_byte_and_character_cutoffs_apply_before_input() {
     struct ExactCutoff {
-        prefill: Option<(Vec<u8>, usize)>,
+        prefill: Option<(&'static [u8], usize)>,
+        limit: ReadLimit,
     }
 
     impl Hooks for ExactCutoff {
         fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
-            if let Some((line, point)) = self.prefill.clone() {
+            if let Some((line, point)) = self.prefill {
                 editor.apply_edit(Edit {
-                    line: Some(line),
+                    line: Some(line.to_vec()),
                     point: Some(point),
                     mark: None,
                 });
             }
-            editor.set_limit(Some(ReadLimit::PerInputByte(
-                std::num::NonZeroUsize::new(2).unwrap(),
-            )));
+            editor.set_limit(Some(self.limit));
         }
     }
 
-    for (prefill, input, expected, note) in [
-        (
-            None,
-            b"abcd".as_slice(),
-            b"ab".as_slice(),
-            "typed input is cut off",
-        ),
-        (
-            Some((b"already long".to_vec(), 12)),
-            b"x".as_slice(),
-            b"already long".as_slice(),
-            "prefilled line is accepted",
-        ),
+    struct Case {
+        note: &'static str,
+        prefill: Option<(&'static [u8], usize)>,
+        input: &'static [u8],
+        hook_limit: ReadLimit,
+        initial_limit: Option<ReadLimit>,
+        expected: &'static [u8],
+    }
+
+    for case in [
+        Case {
+            note: "typed byte input is cut off",
+            prefill: None,
+            input: b"abcd",
+            hook_limit: ReadLimit::PerInputByte(std::num::NonZeroUsize::new(2).unwrap()),
+            initial_limit: None,
+            expected: b"ab",
+        },
+        Case {
+            note: "prefilled byte line is accepted",
+            prefill: Some((b"already long", 12)),
+            input: b"x",
+            hook_limit: ReadLimit::PerInputByte(std::num::NonZeroUsize::new(2).unwrap()),
+            initial_limit: None,
+            expected: b"already long",
+        },
+        Case {
+            note: "pre-input character limit overrides the initial read option",
+            prefill: None,
+            input: b"abcd",
+            hook_limit: ReadLimit::Characters(std::num::NonZeroUsize::new(2).unwrap()),
+            initial_limit: Some(ReadLimit::Characters(
+                std::num::NonZeroUsize::new(4).unwrap(),
+            )),
+            expected: b"ab",
+        },
+        Case {
+            note: "prefilled multibyte line is accepted past the character limit",
+            prefill: Some(("あいう".as_bytes(), 9)),
+            input: b"x",
+            hook_limit: ReadLimit::Characters(std::num::NonZeroUsize::new(2).unwrap()),
+            initial_limit: None,
+            expected: "あいう".as_bytes(),
+        },
     ] {
-        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(input.to_vec())]);
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(case.input.to_vec())]);
         let config = Config {
             inputrc_path: readline::InputrcPath::Disabled,
             ..Config::default()
         };
         let mut editor = Editor::new(config, terminal, History::new());
         let mut hooks = ExactCutoff {
-            prefill: prefill.clone(),
+            prefill: case.prefill,
+            limit: case.hook_limit,
+        };
+        let result = match case.initial_limit {
+            Some(limit) => editor
+                .read_line_with(
+                    Prompt::new("> "),
+                    ReadOptions::default().with_limit(limit),
+                    &mut hooks,
+                )
+                .unwrap(),
+            None => editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
         };
         assert_eq!(
-            editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
-            ReadlineResult::Line(expected.to_vec()),
-            "{note}"
+            result,
+            ReadlineResult::Line(case.expected.to_vec()),
+            "{}",
+            case.note
         );
     }
 }
@@ -2559,66 +2601,6 @@ fn hook_invoked_yank_pop_uses_the_yank_it_just_made() {
         hooked.read_line(Prompt::new("> "), &mut hooks).unwrap(),
         keyed_result
     );
-}
-
-#[test]
-fn pre_input_exact_char_cutoffs_apply_before_input() {
-    struct ExactCutoff {
-        prefill: Option<(Vec<u8>, usize)>,
-    }
-
-    impl Hooks for ExactCutoff {
-        fn pre_input(&mut self, editor: &mut StartupEditor<'_>) {
-            if let Some((line, point)) = self.prefill.clone() {
-                editor.apply_edit(Edit {
-                    line: Some(line),
-                    point: Some(point),
-                    mark: None,
-                });
-            }
-            editor.set_limit(Some(ReadLimit::Characters(
-                std::num::NonZeroUsize::new(2).unwrap(),
-            )));
-        }
-    }
-
-    for (prefill, input, char_budget, expected, note) in [
-        (
-            None,
-            b"abcd".as_slice(),
-            Some(std::num::NonZeroUsize::new(4).unwrap()),
-            b"ab".as_slice(),
-            "typed input is cut off",
-        ),
-        (
-            Some(("あいう".as_bytes().to_vec(), 9)),
-            b"x".as_slice(),
-            None,
-            "あいう".as_bytes(),
-            "prefilled line is accepted",
-        ),
-    ] {
-        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(input.to_vec())]);
-        let config = Config {
-            inputrc_path: readline::InputrcPath::Disabled,
-            ..Config::default()
-        };
-        let mut editor = Editor::new(config, terminal, History::new());
-        let mut hooks = ExactCutoff {
-            prefill: prefill.clone(),
-        };
-        let result = match char_budget {
-            Some(budget) => editor
-                .read_line_with(
-                    Prompt::new("> "),
-                    ReadOptions::default().with_limit(ReadLimit::Characters(budget)),
-                    &mut hooks,
-                )
-                .unwrap(),
-            None => editor.read_line(Prompt::new("> "), &mut hooks).unwrap(),
-        };
-        assert_eq!(result, ReadlineResult::Line(expected.to_vec()), "{note}");
-    }
 }
 
 #[test]

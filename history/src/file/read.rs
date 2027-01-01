@@ -9,19 +9,13 @@ fn import_trim_count(
     stifle_cap: Option<usize>,
     import_cap: Option<usize>,
 ) -> usize {
-    if imported == 0 || stifle_cap == Some(0) || import_cap == Some(0) {
+    if imported == 0 {
         return 0;
     }
-    let appended_len = initial_len.saturating_add(imported);
-    let (stifle_trims, resident_len) = match stifle_cap {
-        Some(cap) => {
-            let trims = appended_len.saturating_sub(cap);
-            (trims, appended_len.min(cap))
-        }
-        None => (0, appended_len),
+    let Some(cap) = effective_retained_limit(import_cap, stifle_cap).filter(|&cap| cap != 0) else {
+        return 0;
     };
-    let import_trims = import_cap.map_or(0, |cap| resident_len.saturating_sub(cap));
-    stifle_trims.saturating_add(import_trims)
+    initial_len.saturating_add(imported).saturating_sub(cap)
 }
 
 /// Effective retained limit for streaming dispatch: the import-side

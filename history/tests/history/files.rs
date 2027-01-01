@@ -1992,115 +1992,92 @@ fn explicit_nul_truncation_matches_pinned_full_file_fixtures() {
 }
 
 #[test]
-fn pinned_gnu_history_8_3_nul_eof_fixture_matches_sushline_policies() {
+fn nul_at_eof_policies_cover_both_multiline_modes() {
     let (dir, path) = tmp_history_path();
-    let preserve_options = HistoryReadOptions {
-        multiline: HistoryMultiline::PerLine,
-        nul_policy: HistoryNulPolicy::Preserve,
-        ..Default::default()
-    };
-    let truncate_options = HistoryReadOptions {
-        nul_policy: HistoryNulPolicy::TruncateAtNul,
-        ..preserve_options
-    };
-    // The workflow asserts GNU 8.3's result in history-full-nul-eof.expected:
-    // it ignores the unfinished fragment and truncates the final-LF command
-    // at NUL. Default Preserve keeps that suffix; TruncateAtNul matches it.
-    struct Fixture {
-        bytes: &'static [u8],
+    struct Expected {
         preserved: &'static [&'static [u8]],
         truncated: &'static [&'static [u8]],
+    }
+    struct Fixture {
+        bytes: &'static [u8],
+        per_line: Expected,
+        joined: Expected,
     }
     let fixtures = [
         Fixture {
             bytes: b"one\nignored\0tail",
-            preserved: &[b"one"],
-            truncated: &[b"one"],
+            per_line: Expected {
+                preserved: &[b"one"],
+                truncated: &[b"one"],
+            },
+            joined: Expected {
+                preserved: &[b"one"],
+                truncated: &[b"one"],
+            },
         },
         Fixture {
             bytes: b"one\nignored\0tail\n",
-            preserved: &[b"one", b"ignored\0tail"],
-            truncated: &[b"one", b"ignored"],
+            per_line: Expected {
+                preserved: &[b"one", b"ignored\0tail"],
+                truncated: &[b"one", b"ignored"],
+            },
+            joined: Expected {
+                preserved: &[b"one\nignored\0tail"],
+                truncated: &[b"one\nignored"],
+            },
         },
     ];
-    for fixture in fixtures {
-        fs::write(&path, fixture.bytes).unwrap();
-        let preserved = History::read_file_with_options(&path, preserve_options).unwrap();
-        assert_eq!(
-            preserved
-                .entries()
-                .iter()
-                .map(|entry| entry.line_bytes.as_slice())
-                .collect::<Vec<_>>(),
-            fixture.preserved
-        );
-        assert_eq!(
-            History::read_file(&path).unwrap().entries(),
-            preserved.entries()
-        );
-        let truncated = History::read_file_with_options(&path, truncate_options).unwrap();
-        assert_eq!(
-            truncated
-                .entries()
-                .iter()
-                .map(|entry| entry.line_bytes.as_slice())
-                .collect::<Vec<_>>(),
-            fixture.truncated
-        );
-    }
-}
-
-#[test]
-fn joined_nul_eof_inputs_match_both_sushline_policies() {
-    let (dir, path) = tmp_history_path();
-    let preserve_options = HistoryReadOptions {
-        multiline: HistoryMultiline::Joined,
-        nul_policy: HistoryNulPolicy::Preserve,
-        ..Default::default()
-    };
-    let truncate_options = HistoryReadOptions {
-        nul_policy: HistoryNulPolicy::TruncateAtNul,
-        ..preserve_options
-    };
-    // Product-side expectations for the exact byte sequences sent to the
-    // pinned GNU probe; this test does not assert a GNU result.
-    struct Fixture {
-        bytes: &'static [u8],
-        preserved: &'static [&'static [u8]],
-        truncated: &'static [&'static [u8]],
-    }
-    let fixtures = [
-        Fixture {
-            bytes: b"one\nignored\0tail",
-            preserved: &[b"one"],
-            truncated: &[b"one"],
-        },
-        Fixture {
-            bytes: b"one\nignored\0tail\n",
-            preserved: &[b"one\nignored\0tail"],
-            truncated: &[b"one\nignored"],
-        },
-    ];
-    for fixture in fixtures {
-        fs::write(&path, fixture.bytes).unwrap();
-        let preserved_history = History::read_file_with_options(&path, preserve_options).unwrap();
-        assert_eq!(
-            preserved_history
-                .entries()
-                .iter()
-                .map(|entry| entry.line_bytes.as_slice())
-                .collect::<Vec<_>>(),
-            fixture.preserved
-        );
-        let truncated_history = History::read_file_with_options(&path, truncate_options).unwrap();
-        assert_eq!(
-            truncated_history
-                .entries()
-                .iter()
-                .map(|entry| entry.line_bytes.as_slice())
-                .collect::<Vec<_>>(),
-            fixture.truncated
-        );
+    // GNU 8.3's full-file probe covers PerLine; Joined expectations are the
+    // explicit product policy. Both modes use the same NUL-at-EOF inputs.
+    for (mode, multiline) in [
+        ("PerLine", HistoryMultiline::PerLine),
+        ("Joined", HistoryMultiline::Joined),
+    ] {
+        for fixture in &fixtures {
+            let expected = match multiline {
+                HistoryMultiline::PerLine => &fixture.per_line,
+                HistoryMultiline::Joined => &fixture.joined,
+            };
+            let preserve_options = HistoryReadOptions {
+                multiline,
+                nul_policy: HistoryNulPolicy::Preserve,
+                ..Default::default()
+            };
+            let truncate_options = HistoryReadOptions {
+                multiline,
+                nul_policy: HistoryNulPolicy::TruncateAtNul,
+                ..Default::default()
+            };
+            fs::write(&path, fixture.bytes).unwrap();
+            let preserved = History::read_file_with_options(&path, preserve_options).unwrap();
+            assert_eq!(
+                preserved
+                    .entries()
+                    .iter()
+                    .map(|entry| entry.line_bytes.as_slice())
+                    .collect::<Vec<_>>(),
+                expected.preserved,
+                "Preserve with {mode} for {:?}",
+                fixture.bytes
+            );
+            if multiline == HistoryMultiline::PerLine {
+                assert_eq!(
+                    History::read_file(&path).unwrap().entries(),
+                    preserved.entries()
+                );
+            }
+            let truncated = History::read_file_with_options(&path, truncate_options).unwrap();
+            assert_eq!(
+                truncated
+                    .entries()
+                    .iter()
+                    .map(|entry| entry.line_bytes.as_slice())
+                    .collect::<Vec<_>>(),
+                expected.truncated,
+                "TruncateAtNul with {mode} for {:?}",
+                fixture.bytes
+            );
+        }
     }
 }
 

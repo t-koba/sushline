@@ -400,15 +400,7 @@ where
                     return Ok(EditorOutcome::Continue);
                 }
                 if let Some(edit) = edit {
-                    if let Some(line) = edit.line {
-                        state.buffer = LineBuffer::from_bytes(line);
-                    }
-                    if let Some(point) = edit.point {
-                        state.buffer.set_point(point);
-                    }
-                    if let Some(mark) = edit.mark {
-                        state.mark = mark;
-                    }
+                    super::apply_edit_to_state(state, edit);
                     state.after_non_kill_command();
                 } else {
                     self.ding()?;

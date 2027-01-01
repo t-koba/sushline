@@ -51,15 +51,19 @@ pub(crate) fn apply_edit_group(state: &mut EditorState, edits: impl IntoIterator
 fn apply_edits(state: &mut EditorState, edits: impl IntoIterator<Item = Edit>) {
     state.record_undo();
     for edit in edits {
-        if let Some(line) = edit.line {
-            state.buffer = LineBuffer::from_bytes(line);
-        }
-        if let Some(point) = edit.point {
-            state.buffer.set_point(point);
-        }
-        if let Some(mark) = edit.mark {
-            state.mark = mark;
-        }
+        apply_edit_to_state(state, edit);
+    }
+}
+
+fn apply_edit_to_state(state: &mut EditorState, edit: Edit) {
+    if let Some(line) = edit.line {
+        state.buffer = LineBuffer::from_bytes(line);
+    }
+    if let Some(point) = edit.point {
+        state.buffer.set_point(point);
+    }
+    if let Some(mark) = edit.mark {
+        state.mark = mark;
     }
 }
 

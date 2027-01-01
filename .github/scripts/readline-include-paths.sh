@@ -1811,6 +1811,7 @@ def run_tilde_home(home_empty=False, home_nonempty=False, named=False, vi=False,
                     fixture = "tilde_expand_named_user_fixture"
                 else:
                     fixture = "tilde_expand_home_" + case + "_fixture"
+                fixture = f"tilde::{fixture}"
                 gnu_expected = home if home_nonempty and not named else passwd_home
                 for implementation, command in (
                     ("gnu", [probe, gnu_expected, os.environ["SUSHLINE_PINNED_READLINE"]]),

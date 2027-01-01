@@ -858,40 +858,46 @@ fn initial_column_is_one_shot_and_preserves_the_prelude_row() {
 
 #[test]
 fn horizontal_scroll_mode_lists_completions_and_accepts_line() {
-    // A scrolled horizontal window must survive a completion listing: the
-    // double-Tab list draws below the line, the post-listing redisplay keeps
-    // the scrolled window (with its hidden prompt escapes), and Enter still
-    // accepts the line instead of stalling the redraw.
+    // A scrolled horizontal window must survive a completion listing. Check
+    // both accepting the long prefix and replacing it with short text after
+    // double-Tab, which must trigger a progressing post-listing redraw.
     let dir = tempfile::tempdir().expect("completion fixture directory");
     let sub = dir.path().join("a-very-long-directory-name-0123456789");
     std::fs::create_dir(&sub).expect("completion fixture subdirectory");
     std::fs::write(sub.join("match-alpha"), "").expect("write completion fixture");
     std::fs::write(sub.join("match-beta"), "").expect("write completion fixture");
     let prefix = format!("{}/match-", sub.display());
-    let mut terminal = MemoryTerminal::with_events(vec![
-        TerminalEvent::Bytes(prefix.as_bytes().to_vec()),
-        TerminalEvent::Bytes(b"\t".to_vec()),
-        TerminalEvent::Bytes(b"\t".to_vec()),
-        TerminalEvent::Bytes(b"\r".to_vec()),
-    ]);
-    terminal.columns = 42;
-    let mut line = Editor::new(Config::default(), terminal, History::new());
-    line.load_inputrc_str("set horizontal-scroll-mode on")
-        .unwrap();
-    let result = line
-        .read_line(
-            Prompt::new("\x01\x1b[1m\x02shell\x01\x1b[0m\x02> "),
-            &mut (),
-        )
-        .unwrap();
-    assert_eq!(result, ReadlineResult::Line(prefix.into_bytes()));
-    let out = &line.terminal().out;
-    assert!(
-        out.contains("match-alpha") && out.contains("match-beta"),
-        "double-Tab must list both candidates: {out:?}"
-    );
-    assert!(
-        out.contains('<'),
-        "the scrolled window marker must survive the listing redisplay: {out:?}"
-    );
+    let scenarios: [(&[u8], &[u8]); 2] = [(b"\r", prefix.as_bytes()), (b"\x15p\r", b"p")];
+    for (finish, expected) in scenarios {
+        let mut terminal = MemoryTerminal::with_events(vec![
+            TerminalEvent::Bytes(prefix.as_bytes().to_vec()),
+            TerminalEvent::Bytes(b"\t".to_vec()),
+            TerminalEvent::Bytes(b"\t".to_vec()),
+            TerminalEvent::Bytes(finish.to_vec()),
+        ]);
+        terminal.columns = 42;
+        let mut line = Editor::new(Config::default(), terminal, History::new());
+        line.load_inputrc_str("set horizontal-scroll-mode on")
+            .unwrap();
+        let result = line
+            .read_line(
+                Prompt::new("\x01\x1b[1m\x02shell\x01\x1b[0m\x02> "),
+                &mut (),
+            )
+            .unwrap();
+        assert_eq!(
+            result,
+            ReadlineResult::Line(expected.to_vec()),
+            "finish={finish:?}"
+        );
+        let out = &line.terminal().out;
+        assert!(
+            out.contains("match-alpha") && out.contains("match-beta"),
+            "finish={finish:?}: double-Tab must list both candidates: {out:?}"
+        );
+        assert!(
+            out.contains('<'),
+            "finish={finish:?}: the scrolled window marker must survive the listing redisplay: {out:?}"
+        );
+    }
 }

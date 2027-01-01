@@ -838,6 +838,24 @@ fn assert_saved_history_projection(
     expected_accepted: &str,
     expected_history: &[u8],
 ) {
+    assert_saved_history_projection_with_expectations(
+        keys,
+        inputrc,
+        history,
+        expected_accepted,
+        expected_history,
+        expected_history,
+    );
+}
+
+fn assert_saved_history_projection_with_expectations(
+    keys: &[u8],
+    inputrc: &str,
+    history: &[&str],
+    expected_accepted: &str,
+    expected_bash_history: &[u8],
+    expected_sushline_history: &[u8],
+) {
     let dir = tempfile::tempdir().expect("history projection tempdir");
     let inputrc_path = dir.path().join("inputrc");
     fs::write(&inputrc_path, inputrc).expect("write history projection inputrc");
@@ -896,36 +914,61 @@ fn assert_saved_history_projection(
         sushline_history.unwrap_or_else(|err| panic!("read Sushline history: {err}; {context}"));
     assert_eq!(
         bash_history.as_slice(),
-        expected_history,
+        expected_bash_history,
         "unexpected Bash saved-history projection: {context}"
     );
     assert_eq!(
         sushline_history.as_slice(),
-        expected_history,
+        expected_sushline_history,
         "unexpected Sushline saved-history projection: {context}"
     );
 }
 
+fn assert_sushline_saved_history_projection(
+    keys: &[u8],
+    inputrc: &str,
+    history: &[&str],
+    expected_accepted: &str,
+    expected_history: &[u8],
+) {
+    let dir = tempfile::tempdir().expect("Sushline history projection tempdir");
+    let history_path = dir.path().join("sushline.history");
+    let mut command = sushline_harness_command();
+    command.env("SUSHLINE_INPUTRC", inputrc);
+    command.env("SUSHLINE_PROMPT", READY_PROMPT);
+    command.env("SUSHLINE_HISTORY", history.join("\n"));
+    command.env("SUSHLINE_HISTORY_OUT", history_path.as_os_str());
+    let output = run_pty_until(command, keys, "SUSHLINE_ACCEPTED:");
+    let saved = fs::read(&history_path)
+        .unwrap_or_else(|err| panic!("read Sushline history: {err}; output={output}"));
+    let context = format!(
+        "keys={keys:?} inputrc={inputrc:?} seed={history:?} output={output} saved={saved:?}"
+    );
+    assert_eq!(
+        accepted_line(&output).as_deref(),
+        Some(expected_accepted),
+        "unexpected Sushline accepted buffer: {context}"
+    );
+    assert_eq!(
+        saved.as_slice(),
+        expected_history,
+        "Sushline saved history: {context}"
+    );
+}
+
 #[test]
-fn bash_readline_and_sushline_prefix_search_saves_edited_history() {
+fn bash_readline_and_sushline_prefix_search_accepts_older_match() {
     let inputrc = r#"set editing-mode emacs
 set keymap emacs-standard
 set revert-all-at-newline off
 "\e[5~": history-search-backward
 "#;
     let history = ["alpha old", "beta", "alpha new"];
-    // Recall the newest entry, append an edit, move point after `alp`, and
-    // PageUp to the older prefix match before accepting it. This checks the
-    // saved entry we left behind, not just the accepted buffer. Neither host
-    // adds the accepted `read -e` buffer as a new history entry here.
     let keys = b"\x10\x05 EDIT\x01\x06\x06\x06\x1b[5~\r";
-    assert_saved_history_projection(
-        keys,
-        inputrc,
-        &history,
-        "alpha old",
-        b"alpha old\nbeta\nalpha new EDIT\n",
-    );
+    let bash = run_bash_readline_with_inputrc_file_and_history(keys, inputrc, &history);
+    let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, &history);
+    let context = format!("keys={keys:?} inputrc={inputrc:?} history={history:?}");
+    assert_bash_sushline_line(&context, "alpha old", &bash, &sushline);
 }
 
 #[test]
@@ -1136,20 +1179,31 @@ fn bash_readline_and_sushline_traversal_then_interrupt_saves_edited_history() {
 }
 
 #[test]
-fn bash_readline_and_sushline_prefix_search_saves_partial_edit() {
-    let inputrc = r#""\e[5~": history-search-backward"#;
-    // Seed the history state of the report's second prompt: the final
-    // `echo hello` entry is recalled, edited to `echo w`, then PageUp searches
-    // backward to `echo world`. The read harness does not execute the accepted
-    // buffer, so its file isolates the partial entry before shell execution.
-    let history = ["echo hello", "echo world", "echo hello"];
-    let keys = b"\x10\x1bb\x0bw\x1b[5~\r";
-    assert_saved_history_projection(
+fn bash_and_sushline_prefix_search_restore_only_the_unaccepted_edit() {
+    let inputrc = "set revert-all-at-newline off\n\"\\e[5~\": history-search-backward\n";
+    let history = ["echo world", "echo hello"];
+    let keys = b"\x10\x1bbw\x1b[5~\r";
+    assert_saved_history_projection_with_expectations(
         keys,
         inputrc,
         &history,
         "echo world",
-        b"echo hello\necho world\necho w\n",
+        b"echo world\necho whello\n",
+        b"echo world\necho hello\n",
+    );
+}
+
+#[test]
+fn sushline_substring_search_restores_an_unaccepted_recalled_edit() {
+    let inputrc = "set revert-all-at-newline off\n\"\\C-]\": history-substring-search-backward\n";
+    let history = ["echo world", "echo hello"];
+    let keys = b"\x10\x1bbw\x1d\r";
+    assert_sushline_saved_history_projection(
+        keys,
+        inputrc,
+        &history,
+        "echo world",
+        b"echo world\necho hello\n",
     );
 }
 

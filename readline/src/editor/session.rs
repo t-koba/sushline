@@ -1441,7 +1441,7 @@ impl<T: TerminalIo, H: HistoryBackend> ReadCleanup<'_, T, H> {
         Ok(())
     }
 
-    fn finish(mut self) -> Result<(), ReadlineError> {
+    fn finish(&mut self) -> Result<(), ReadlineError> {
         self.armed = false;
         self.editor.cleanup_after_signal()
     }
@@ -1480,6 +1480,14 @@ struct ActiveRead<'a, T: TerminalIo, H: HistoryBackend> {
     pending_key_timeout: Option<(Instant, Duration)>,
     event_tick: Option<(Instant, Duration)>,
     read_id: u64,
+}
+
+impl<T: TerminalIo, H: HistoryBackend> Drop for ActiveRead<'_, T, H> {
+    fn drop(&mut self) {
+        self.cleanup
+            .editor
+            .restore_search_history_edits(&mut self.state);
+    }
 }
 
 impl<T: TerminalIo, H: HistoryBackend> ActiveRead<'_, T, H> {

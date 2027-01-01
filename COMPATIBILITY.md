@@ -79,6 +79,12 @@ The editor supports history navigation, prefix and substring search, incremental
 and history expansion. A leading `^` anchors non-incremental queries (including vi `/` and `?`)
 to the start of a line. Incremental search treats `^` literally. Search preserves the saved draft and its undo state across navigation; the history API
 also provides event and word designators, modifiers, quick substitution, and print-only expansion.
+Prefix and substring history-navigation searches keep an edit to a recalled entry available during the read,
+then restore that entry if a different line is accepted or the read ends without acceptance; returning to and
+accepting the edited entry keeps it when `revert-all-at-newline` is off. This avoids retaining an unaccepted
+intermediate edit in saved history, unlike GNU.
+Ordinary history navigation preserves edits when the setting is off. Incremental and prompted non-incremental search
+keep their separate entry-edit behavior.
 `HistoryBackend` is a synchronous, byte-oriented embedding contract; persistence remains the host's
 responsibility when using a custom backend.
 

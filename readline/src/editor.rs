@@ -850,8 +850,21 @@ where
                     self.move_below_rendered_line(state)?;
                 }
                 self.terminal.flush()?;
-                if self.flag(BoolVariable::RevertAllAtNewline) {
-                    for edit in state.committed_history_edits.drain(..) {
+                let revert_all = self.flag(BoolVariable::RevertAllAtNewline);
+                let accepted_entry = state.history_entry_index;
+                if !revert_all
+                    && let Some(index) = accepted_entry
+                    && state
+                        .committed_history_edits
+                        .iter()
+                        .any(|edit| edit.index == index && edit.restore_if_displaced)
+                {
+                    self.commit_history_edit(state, index, false);
+                }
+                for edit in state.committed_history_edits.drain(..) {
+                    if revert_all
+                        || (edit.restore_if_displaced && Some(edit.index) != accepted_entry)
+                    {
                         self.history.restore_line_and_undo(
                             edit.index,
                             edit.line_bytes,
@@ -859,6 +872,8 @@ where
                             edit.modified,
                         );
                     }
+                }
+                if revert_all {
                     self.history.reset_cursor();
                 }
                 let bytes = std::mem::take(&mut state.buffer).into_bytes();
@@ -1199,10 +1214,15 @@ where
         (timeout > 0).then(|| Duration::from_millis(timeout as u64))
     }
 
-    /// Persist the displayed line into its history entry, recording the
-    /// entry's original state so accept-line can restore it when
-    /// `revert-all-at-newline` is enabled.
-    fn commit_history_edit(&mut self, state: &mut EditorState, index: usize) {
+    /// Persist the displayed line into its history entry, recording its
+    /// original state for revert-all or a history-search edit that is later
+    /// displaced by accepting another line.
+    fn commit_history_edit(
+        &mut self,
+        state: &mut EditorState,
+        index: usize,
+        track_search_edit: bool,
+    ) {
         state.commit_pending_undo();
         let Some(entry) = self.history.get(index) else {
             return;
@@ -1213,18 +1233,24 @@ where
         if !line_changed && !undo_changed {
             return;
         }
-        if self.flag(BoolVariable::RevertAllAtNewline)
-            && !state
+        let revert_all = self.flag(BoolVariable::RevertAllAtNewline);
+        let restore_if_displaced = track_search_edit;
+        if revert_all || track_search_edit {
+            if let Some(edit) = state
                 .committed_history_edits
-                .iter()
-                .any(|edit| edit.index == index)
-        {
-            state.committed_history_edits.push(CommittedHistoryEdit {
-                index,
-                line_bytes: entry.line_bytes.clone(),
-                undo_list: entry.undo_list.clone(),
-                modified: entry.modified,
-            });
+                .iter_mut()
+                .find(|edit| edit.index == index)
+            {
+                edit.restore_if_displaced |= restore_if_displaced;
+            } else {
+                state.committed_history_edits.push(CommittedHistoryEdit {
+                    index,
+                    line_bytes: entry.line_bytes.clone(),
+                    undo_list: entry.undo_list.clone(),
+                    modified: entry.modified,
+                    restore_if_displaced,
+                });
+            }
         }
         if line_changed {
             self.history
@@ -1233,6 +1259,20 @@ where
         if line_changed || undo_changed {
             self.history
                 .set_undo_list(index, state.undo_snapshot_lines());
+        }
+    }
+
+    /// Restore search-origin history edits when a read ends without accepting a line.
+    pub(crate) fn restore_search_history_edits(&mut self, state: &mut EditorState) {
+        for edit in state.committed_history_edits.drain(..) {
+            if edit.restore_if_displaced {
+                self.history.restore_line_and_undo(
+                    edit.index,
+                    edit.line_bytes,
+                    edit.undo_list,
+                    edit.modified,
+                );
+            }
         }
     }
 
@@ -1270,12 +1310,27 @@ where
     /// `line`. Search overlays may display another entry without moving that
     /// cursor, so callers with an overlay use `replace_from_history_at`.
     pub(crate) fn replace_from_history(&mut self, state: &mut EditorState, line: Vec<u8>) {
+        self.replace_from_history_with_policy(state, line, false);
+    }
+
+    /// A history-navigation search keeps the recalled edit available while
+    /// navigating, but restores it if a different line is accepted.
+    pub(crate) fn replace_from_history_search(&mut self, state: &mut EditorState, line: Vec<u8>) {
+        self.replace_from_history_with_policy(state, line, true);
+    }
+
+    fn replace_from_history_with_policy(
+        &mut self,
+        state: &mut EditorState,
+        line: Vec<u8>,
+        track_search_edit: bool,
+    ) {
         let target = self.history.current_index();
         if state.history_entry_index.is_none() && target.is_some() {
             state.commit_pending_undo();
             state.draft_undo = Some(Box::new(std::mem::take(&mut state.undo)));
         }
-        self.replace_from_history_at(state, target, line);
+        self.replace_from_history_at_with_policy(state, target, line, track_search_edit);
         if target.is_none()
             && let Some(undo) = state.draft_undo.take()
         {
@@ -1295,6 +1350,16 @@ where
         target: Option<usize>,
         line: impl Into<Vec<u8>>,
     ) {
+        self.replace_from_history_at_with_policy(state, target, line, false);
+    }
+
+    fn replace_from_history_at_with_policy(
+        &mut self,
+        state: &mut EditorState,
+        target: Option<usize>,
+        line: impl Into<Vec<u8>>,
+        track_search_edit: bool,
+    ) {
         let target = target.filter(|index| self.history.get(*index).is_some());
         if let Some(index) = state.history_entry_index {
             if Some(index) == target {
@@ -1303,7 +1368,7 @@ where
                 state.commit_pending_undo();
                 return;
             }
-            self.commit_history_edit(state, index);
+            self.commit_history_edit(state, index, track_search_edit);
         }
 
         let point = state.buffer.point();
@@ -1356,7 +1421,7 @@ where
         {
             return false;
         }
-        self.commit_history_edit(state, index);
+        self.commit_history_edit(state, index, false);
         true
     }
 

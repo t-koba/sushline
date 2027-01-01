@@ -1,6 +1,174 @@
 use super::*;
 
 #[test]
+fn history_navigation_search_restores_displaced_edits_on_accept() {
+    for (binding, search_key) in [
+        (r#""\e[5~": history-search-backward"#, &b"\x1b[5~"[..]),
+        (r#""\C-]": history-substring-search-backward"#, &b"\x1d"[..]),
+    ] {
+        let mut keys = vec![0x10, 0x1b, b'b', b'w'];
+        keys.extend_from_slice(search_key);
+        keys.push(b'\r');
+        let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys)]);
+        let config = Config {
+            inputrc_path: InputrcPath::Disabled,
+            auto_add_history: true,
+            ..Config::default()
+        };
+        let mut history = History::new();
+        history.push("echo world");
+        history.push("echo hello");
+        let mut editor = Editor::new(config, terminal, history);
+        editor
+            .load_inputrc_str(&format!("set revert-all-at-newline off\n{binding}"))
+            .unwrap();
+
+        assert_eq!(
+            editor
+                .read_line(Prompt::new("> "), &mut TestHistoryHook)
+                .unwrap(),
+            ReadlineResult::Line(b"echo world".to_vec()),
+            "binding={binding}"
+        );
+        let entries: Vec<_> = editor
+            .history
+            .entries()
+            .iter()
+            .map(|entry| entry.line_bytes.as_slice())
+            .collect();
+        assert_eq!(
+            entries,
+            [b"echo world".as_slice(), b"echo hello", b"echo world"]
+        );
+    }
+}
+
+#[test]
+fn history_navigation_search_keeps_edit_and_undo_when_returning_to_entry() {
+    let keys = b"\x10\x1bbw\x1b[5~\x0e\x1f\r";
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        auto_add_history: true,
+        ..Config::default()
+    };
+    let mut history = History::new();
+    history.push("echo world");
+    history.push("echo hello");
+    let mut editor = Editor::new(config, terminal, history);
+    editor
+        .load_inputrc_str("set revert-all-at-newline off\n\"\\e[5~\": history-search-backward")
+        .unwrap();
+
+    assert_eq!(
+        editor
+            .read_line(Prompt::new("> "), &mut TestHistoryHook)
+            .unwrap(),
+        ReadlineResult::Line(b"echo hello".to_vec())
+    );
+    let entries: Vec<_> = editor
+        .history
+        .entries()
+        .iter()
+        .map(|entry| entry.line_bytes.as_slice())
+        .collect();
+    assert_eq!(
+        entries,
+        [b"echo world".as_slice(), b"echo hello", b"echo hello"]
+    );
+    assert!(editor.history.undo_list(1).unwrap().is_empty());
+}
+
+#[test]
+fn history_search_forward_can_find_the_recalled_edit_left_by_backward_search() {
+    let keys = b"\x10\x1bbw\x1b[5~\x0f\r";
+    let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.to_vec())]);
+    let config = Config {
+        inputrc_path: InputrcPath::Disabled,
+        auto_add_history: true,
+        ..Config::default()
+    };
+    let mut history = History::new();
+    history.push("echo world");
+    history.push("echo hello");
+    let mut editor = Editor::new(config, terminal, history);
+    editor
+        .load_inputrc_str(
+            "set revert-all-at-newline off\n\"\\e[5~\": history-search-backward\n\"\\C-o\": history-search-forward",
+        )
+        .unwrap();
+
+    assert_eq!(
+        editor
+            .read_line(Prompt::new("> "), &mut TestHistoryHook)
+            .unwrap(),
+        ReadlineResult::Line(b"echo whello".to_vec())
+    );
+    let entries: Vec<_> = editor
+        .history
+        .entries()
+        .iter()
+        .map(|entry| entry.line_bytes.as_slice())
+        .collect();
+    assert_eq!(
+        entries,
+        [b"echo world".as_slice(), b"echo whello", b"echo whello"]
+    );
+}
+
+#[test]
+fn history_search_abandonment_restores_temporary_history_edits() {
+    let search_keys = b"\x10\x1bbw\x1b[5~";
+    for interrupt in [true, false] {
+        let mut keys = search_keys.to_vec();
+        if interrupt {
+            keys.push(0x03);
+        }
+        let terminal = if interrupt {
+            MemoryTerminal::with_events(vec![TerminalEvent::Bytes(keys.clone())])
+        } else {
+            MemoryTerminal::default()
+        };
+        let config = Config {
+            inputrc_path: InputrcPath::Disabled,
+            auto_add_history: true,
+            ..Config::default()
+        };
+        let mut history = History::new();
+        history.push("echo world");
+        history.push("echo hello");
+        let mut editor = Editor::new(config, terminal, history);
+        editor
+            .load_inputrc_str("set revert-all-at-newline off\n\"\\e[5~\": history-search-backward")
+            .unwrap();
+
+        if interrupt {
+            assert_eq!(
+                editor
+                    .read_line(Prompt::new("> "), &mut TestHistoryHook)
+                    .unwrap(),
+                ReadlineResult::Interrupted
+            );
+        } else {
+            let mut session = editor
+                .start_read_line(Prompt::new("> "), &mut TestHistoryHook)
+                .unwrap();
+            assert_eq!(
+                session
+                    .feed(TerminalEvent::Bytes(keys), &mut TestHistoryHook)
+                    .unwrap(),
+                std::task::Poll::Pending
+            );
+            assert_eq!(session.snapshot().unwrap().line, b"echo world");
+            drop(session);
+        }
+
+        assert_eq!(editor.history.entries()[1].line_bytes, b"echo hello");
+        assert!(editor.history.undo_list(1).unwrap().is_empty());
+    }
+}
+
+#[test]
 fn auto_add_history_skips_empty_accepted_lines() {
     let terminal = MemoryTerminal::with_events(vec![TerminalEvent::Bytes(b"\r".to_vec())]);
     let config = Config {

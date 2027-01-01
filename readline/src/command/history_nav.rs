@@ -140,7 +140,7 @@ where
                         }
                         break;
                     };
-                    self.replace_from_history(state, line);
+                    self.replace_from_history_search(state, line);
                     matched = true;
                 }
                 // Successful nonempty prefix recalls set mark at the line end;
@@ -323,7 +323,7 @@ where
                         locale_lowercase.as_ref(),
                     );
                     if let Some(line) = found {
-                        self.replace_from_history(state, line);
+                        self.replace_from_history_search(state, line);
                         matched = true;
                     } else {
                         if !matched {

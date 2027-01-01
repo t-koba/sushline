@@ -27,9 +27,13 @@
   Ending a search no longer turns the next key into Meta input or carries
   partial UTF-8 into later queries. Ctrl-V quotes Ctrl-C in searches and
   named commands without changing signal handling.
-- History navigation preserves drafts and live undo state. Recalled entries
-  remain editable with `revert-all-at-newline` off; turn it on to undo those
-  edits when a line is accepted. Unchanged entries are not rewritten, and
+- History navigation preserves drafts and live undo state. Prefix and
+  substring history-search commands keep recalled edits available while
+  navigating, then restore an edit if another line is accepted or the read
+  ends without acceptance; returning to and accepting the edited entry keeps
+  it when `revert-all-at-newline` is off. Ordinary
+  navigation still preserves recalled edits, and turning the setting on
+  restores them all on acceptance. Unchanged entries are not rewritten, and
   changing an entry's bytes clears stale undo data; undo also stops before
   removing mismatched recalled text. Repeated `history-search-backward` skips
   unrelated drafts, and `Meta-.` skips missing arguments on later repeats.

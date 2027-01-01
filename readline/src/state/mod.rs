@@ -119,6 +119,9 @@ pub(crate) struct CommittedHistoryEdit {
     pub(crate) line_bytes: Vec<u8>,
     pub(crate) undo_list: Vec<HistoryUndoEntry>,
     pub(crate) modified: bool,
+    /// A search departure is restored if another entry is accepted, but not
+    /// when the user returns to and accepts this edited entry.
+    pub(crate) restore_if_displaced: bool,
 }
 
 #[derive(Clone)]
@@ -613,6 +616,7 @@ mod tests {
                 line_bytes: format!("entry {index}").into_bytes(),
                 undo_list: Vec::new(),
                 modified: false,
+                restore_if_displaced: false,
             })
             .collect();
         state.search.memory.match_index = Some(1);

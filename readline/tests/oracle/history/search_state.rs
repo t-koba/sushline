@@ -1,3 +1,4 @@
+use super::super::assert_bash_sushline_line_and_bells;
 use super::*;
 
 /// Vi command-mode recall puts the cursor on the first byte, so an immediate
@@ -1273,15 +1274,8 @@ fn bash_readline_and_sushline_preserve_point_numeric_history_navigation() {
         ] {
             let bash = run_bash_readline_with_inputrc_file_and_history(keys, inputrc, &history);
             let sushline = run_sushline_harness_with_inputrc_and_history(keys, inputrc, &history);
-            for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-                let context = format!("{editor} setting={setting} {desc} keys={keys:?}\n{output}");
-                assert_eq!(
-                    accepted_line(output).as_deref(),
-                    Some(expected),
-                    "{context}"
-                );
-                assert_eq!(bell_count(output), bells, "{context}");
-            }
+            let context = format!("setting={setting} {desc} keys={keys:?}");
+            assert_bash_sushline_line_and_bells(&context, expected, bells, &bash, &sushline);
         }
     }
 }
@@ -1368,17 +1362,10 @@ fn bash_readline_and_sushline_ignore_case_numeric_substring_search() {
                         run_bash_readline_with_inputrc_file_and_history(&keys, &inputrc, &history);
                     let sushline =
                         run_sushline_harness_with_inputrc_and_history(&keys, &inputrc, &history);
-                    for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-                        let context = format!(
-                            "{editor} setting={setting} {direction} count={count} finish={finish:?} keys={keys:?}\n{output}"
-                        );
-                        assert_eq!(
-                            accepted_line(output).as_deref(),
-                            Some(expected),
-                            "{context}"
-                        );
-                        assert_eq!(bell_count(output), 0, "{context}");
-                    }
+                    let context = format!(
+                        "setting={setting} {direction} count={count} finish={finish:?} keys={keys:?}"
+                    );
+                    assert_bash_sushline_line_and_bells(&context, expected, 0, &bash, &sushline);
                 }
             }
         }
@@ -1423,17 +1410,10 @@ fn bash_readline_and_sushline_ignore_case_numeric_prefix_search() {
                         run_bash_readline_with_inputrc_file_and_history(&keys, &inputrc, &history);
                     let sushline =
                         run_sushline_harness_with_inputrc_and_history(&keys, &inputrc, &history);
-                    for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-                        let context = format!(
-                            "{editor} setting={setting} direction={direction} count={count} finish={finish:?} keys={keys:?}\n{output}"
-                        );
-                        assert_eq!(
-                            accepted_line(output).as_deref(),
-                            Some(expected),
-                            "{context}"
-                        );
-                        assert_eq!(bell_count(output), 0, "{context}");
-                    }
+                    let context = format!(
+                        "setting={setting} direction={direction} count={count} finish={finish:?} keys={keys:?}"
+                    );
+                    assert_bash_sushline_line_and_bells(&context, expected, 0, &bash, &sushline);
                 }
             }
         }
@@ -1479,17 +1459,10 @@ fn bash_readline_and_sushline_preserve_point_numeric_prefix_search() {
                         run_bash_readline_with_inputrc_file_and_history(&keys, &inputrc, &history);
                     let sushline =
                         run_sushline_harness_with_inputrc_and_history(&keys, &inputrc, &history);
-                    for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-                        let context = format!(
-                            "{editor} preserve={setting} direction={direction} count={count} finish={finish:?} keys={keys:?}\n{output}"
-                        );
-                        assert_eq!(
-                            accepted_line(output).as_deref(),
-                            Some(expected),
-                            "{context}"
-                        );
-                        assert_eq!(bell_count(output), 0, "{context}");
-                    }
+                    let context = format!(
+                        "preserve={setting} direction={direction} count={count} finish={finish:?} keys={keys:?}"
+                    );
+                    assert_bash_sushline_line_and_bells(&context, expected, 0, &bash, &sushline);
                 }
             }
         }
@@ -1531,17 +1504,10 @@ fn bash_readline_and_sushline_ignore_case_negative_numeric_prefix_search() {
                         run_bash_readline_with_inputrc_file_and_history(&keys, &inputrc, &history);
                     let sushline =
                         run_sushline_harness_with_inputrc_and_history(&keys, &inputrc, &history);
-                    for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-                        let context = format!(
-                            "{editor} setting={setting} direction={direction} count={count} finish={finish:?} keys={keys:?}\n{output}"
-                        );
-                        assert_eq!(
-                            accepted_line(output).as_deref(),
-                            Some(expected),
-                            "{context}"
-                        );
-                        assert_eq!(bell_count(output), 0, "{context}");
-                    }
+                    let context = format!(
+                        "setting={setting} direction={direction} count={count} finish={finish:?} keys={keys:?}"
+                    );
+                    assert_bash_sushline_line_and_bells(&context, expected, 0, &bash, &sushline);
                 }
             }
         }
@@ -1612,17 +1578,10 @@ fn bash_readline_and_sushline_ignore_case_negative_numeric_substring_search() {
                         run_bash_readline_with_inputrc_file_and_history(&keys, &inputrc, &history);
                     let sushline =
                         run_sushline_harness_with_inputrc_and_history(&keys, &inputrc, &history);
-                    for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-                        let context = format!(
-                            "{editor} setting={setting} {direction} count={count} finish={finish:?} keys={keys:?}\n{output}"
-                        );
-                        assert_eq!(
-                            accepted_line(output).as_deref(),
-                            Some(expected),
-                            "{context}"
-                        );
-                        assert_eq!(bell_count(output), 0, "{context}");
-                    }
+                    let context = format!(
+                        "setting={setting} {direction} count={count} finish={finish:?} keys={keys:?}"
+                    );
+                    assert_bash_sushline_line_and_bells(&context, expected, 0, &bash, &sushline);
                 }
             }
         }
@@ -1656,17 +1615,10 @@ fn bash_readline_and_sushline_zero_numeric_substring_search() {
                         run_bash_readline_with_inputrc_file_and_history(&keys, &inputrc, &history);
                     let sushline =
                         run_sushline_harness_with_inputrc_and_history(&keys, &inputrc, &history);
-                    for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-                        let context = format!(
-                            "{editor} setting={setting} direction={direction} setup={setup} count=0 finish={finish:?} keys={keys:?}\n{output}"
-                        );
-                        assert_eq!(
-                            accepted_line(output).as_deref(),
-                            Some(expected),
-                            "{context}"
-                        );
-                        assert_eq!(bell_count(output), 0, "{context}");
-                    }
+                    let context = format!(
+                        "setting={setting} direction={direction} setup={setup} count=0 finish={finish:?} keys={keys:?}"
+                    );
+                    assert_bash_sushline_line_and_bells(&context, expected, 0, &bash, &sushline);
                 }
             }
         }
@@ -1686,17 +1638,10 @@ fn bash_readline_and_sushline_zero_numeric_prefix_search_fresh_buffer() {
                     run_bash_readline_with_inputrc_file_and_history(&keys, &inputrc, &history);
                 let sushline =
                     run_sushline_harness_with_inputrc_and_history(&keys, &inputrc, &history);
-                for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-                    let context = format!(
-                        "{editor} setting={setting} direction={direction} count=0 finish={finish:?} keys={keys:?}\n{output}"
-                    );
-                    assert_eq!(
-                        accepted_line(output).as_deref(),
-                        Some(expected),
-                        "{context}"
-                    );
-                    assert_eq!(bell_count(output), 0, "{context}");
-                }
+                let context = format!(
+                    "setting={setting} direction={direction} count=0 finish={finish:?} keys={keys:?}"
+                );
+                assert_bash_sushline_line_and_bells(&context, expected, 0, &bash, &sushline);
             }
         }
     }
@@ -1738,17 +1683,10 @@ fn bash_readline_and_sushline_zero_numeric_search_preserves_explicit_mark() {
                         run_bash_readline_with_inputrc_file_and_history(&keys, inputrc, &history);
                     let sushline =
                         run_sushline_harness_with_inputrc_and_history(&keys, inputrc, &history);
-                    for (editor, output) in [("bash", &bash), ("sushline", &sushline)] {
-                        let context = format!(
-                            "{editor} family={family} direction={direction} mark={mark} {label} keys={keys:?}\n{output}"
-                        );
-                        assert_eq!(
-                            accepted_line(output).as_deref(),
-                            Some(expected),
-                            "{context}"
-                        );
-                        assert_eq!(bell_count(output), 0, "{context}");
-                    }
+                    let context = format!(
+                        "family={family} direction={direction} mark={mark} {label} keys={keys:?}"
+                    );
+                    assert_bash_sushline_line_and_bells(&context, expected, 0, &bash, &sushline);
                 }
             }
         }

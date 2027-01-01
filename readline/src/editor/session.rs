@@ -411,6 +411,18 @@ impl<T: TerminalIo, H: HistoryBackend> Editor<T, H> {
         Ok((result, edited))
     }
 
+    pub(crate) fn completion_word_breaks_batched(
+        &mut self,
+        state: &mut EditorState,
+        hooks: &mut impl Hooks,
+    ) -> Result<(Vec<u8>, bool), ReadlineError> {
+        self.completion_hook(state, hooks, |hooks, editor| {
+            hooks
+                .completion_word_breaks(editor)
+                .unwrap_or_else(|| b" \t\n".to_vec())
+        })
+    }
+
     fn collect_editor_hook<R>(
         &mut self,
         state: &mut EditorState,

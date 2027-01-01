@@ -230,12 +230,7 @@ where
         // Fetch breaks in their own batch, then probe each break position in
         // its own batch: a replayed edit stops the scan immediately, while a
         // no-op replay keeps consulting the hook.
-        let (word_breaks, breaks_edited) =
-            self.completion_hook(state, hooks, |hooks, editor| {
-                hooks
-                    .completion_word_breaks(editor)
-                    .unwrap_or_else(|| b" \t\n".to_vec())
-            })?;
+        let (word_breaks, breaks_edited) = self.completion_word_breaks_batched(state, hooks)?;
         if breaks_edited {
             return Ok(());
         }

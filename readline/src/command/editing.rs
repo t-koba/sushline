@@ -436,11 +436,7 @@ where
                 // in its own batch: a replayed edit discards this word, while
                 // a no-op replay keeps consulting the hook.
                 let (word_breaks, breaks_edited) =
-                    self.completion_hook(state, hooks, |hooks, editor| {
-                        hooks
-                            .completion_word_breaks(editor)
-                            .unwrap_or_else(|| b" \t\n".to_vec())
-                    })?;
+                    self.completion_word_breaks_batched(state, hooks)?;
                 if breaks_edited {
                     return Ok(EditorOutcome::Continue);
                 }

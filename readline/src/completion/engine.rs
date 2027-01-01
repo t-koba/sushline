@@ -670,12 +670,7 @@ where
         let line_len = state.buffer.as_bytes().len();
         let quote_state =
             quote_state_raw.filter(|quote_state| quote_state.is_valid_for_line(line_len));
-        let (word_breaks, breaks_edited) =
-            self.completion_hook(state, hooks, |hooks, editor| {
-                hooks
-                    .completion_word_breaks(editor)
-                    .unwrap_or_else(|| b" \t\n".to_vec())
-            })?;
+        let (word_breaks, breaks_edited) = self.completion_word_breaks_batched(state, hooks)?;
         if breaks_edited {
             return Ok(None);
         }

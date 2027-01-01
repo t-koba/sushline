@@ -1927,9 +1927,10 @@ pub(super) struct BatchedReadCase<'a> {
     pub(super) expected_bells: Option<usize>,
 }
 
-/// Compare several independent reads in one Bash and one Sushline PTY per
+/// Compare several sequential reads in one Bash and one Sushline PTY per
 /// shared inputrc, environment, cwd, and Bash setup, retaining optional bell
-/// expectations for each read.
+/// expectations for each read. History is not reset between reads, so use
+/// separate batches when an earlier accepted line can affect a later case.
 pub(super) fn assert_batched_read_cases(
     cwd: &Path,
     inputrc_path: &Path,

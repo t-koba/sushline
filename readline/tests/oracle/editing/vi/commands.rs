@@ -1,5 +1,19 @@
 use super::*;
 
+fn batched_cases_with_bells<'a>(
+    cases: &[(&'a str, &'a str, &'a str, usize)],
+) -> Vec<BatchedEditingCase<'a>> {
+    cases
+        .iter()
+        .map(|(context, keys, expected, bells)| BatchedEditingCase {
+            context,
+            keys: keys.as_bytes().to_vec(),
+            expected: expected.as_bytes(),
+            expected_bells: Some(*bells),
+        })
+        .collect()
+}
+
 #[test]
 fn bash_and_sushline_vi_backward_word_moves() {
     // GNU Readline's vi `b` treats a contiguous punctuation run as its own
@@ -756,15 +770,7 @@ fn bash_and_sushline_vi_forward_char_stays_on_last_character() {
         ("backward_at_start", "abc\x1b0h\r", "abc", 1),
         ("empty_line", "\x1bl\r", "", 1),
     ];
-    let batched = cases
-        .iter()
-        .map(|(context, keys, expected, bells)| BatchedEditingCase {
-            context,
-            keys: keys.as_bytes().to_vec(),
-            expected: expected.as_bytes(),
-            expected_bells: Some(*bells),
-        })
-        .collect::<Vec<_>>();
+    let batched = batched_cases_with_bells(&cases);
     assert_batched_editing_cases(
         std::path::Path::new("/"),
         inputrc,
@@ -852,15 +858,7 @@ fn bash_and_sushline_vi_forward_char_operator_reaches_line_end() {
         ("counted_from_middle", "abc\x1b0ld2l\r", "a", 0),
         ("multibyte_delete_last", "a\u{e9}\x1b0ldl\r", "a", 0),
     ];
-    let batched = cases
-        .iter()
-        .map(|(context, keys, expected, bells)| BatchedEditingCase {
-            context,
-            keys: keys.as_bytes().to_vec(),
-            expected: expected.as_bytes(),
-            expected_bells: Some(*bells),
-        })
-        .collect::<Vec<_>>();
+    let batched = batched_cases_with_bells(&cases);
     assert_batched_editing_cases(
         std::path::Path::new("/"),
         inputrc,
@@ -887,15 +885,7 @@ fn bash_and_sushline_vi_backward_delete_honors_count_and_rings() {
         ("multibyte_exact", "a\u{e9}\x1b$2X\r", "\u{e9}", 1),
         ("multibyte_overshoot", "a\u{e9}\u{e9}\x1b$3X\r", "\u{e9}", 1),
     ];
-    let batched = cases
-        .iter()
-        .map(|(context, keys, expected, bells)| BatchedEditingCase {
-            context,
-            keys: keys.as_bytes().to_vec(),
-            expected: expected.as_bytes(),
-            expected_bells: Some(*bells),
-        })
-        .collect::<Vec<_>>();
+    let batched = batched_cases_with_bells(&cases);
     assert_batched_editing_cases(
         std::path::Path::new("/"),
         inputrc,
@@ -918,15 +908,7 @@ fn bash_and_sushline_vi_backward_delete_redo_replays_count() {
         ("undo_then_redo", "abc def\x1b$2Xu.\r", "abc f", 0),
         ("redo_after_motion", "abc def\x1b$2X0.\r", "abc f", 1),
     ];
-    let batched = cases
-        .iter()
-        .map(|(context, keys, expected, bells)| BatchedEditingCase {
-            context,
-            keys: keys.as_bytes().to_vec(),
-            expected: expected.as_bytes(),
-            expected_bells: Some(*bells),
-        })
-        .collect::<Vec<_>>();
+    let batched = batched_cases_with_bells(&cases);
     assert_batched_editing_cases(std::path::Path::new("/"), inputrc, &[], &batched);
 }
 
@@ -1055,15 +1037,7 @@ fn bash_and_sushline_vi_operator_motions_distinguish_arrow_from_l() {
         ),
         ("operator_space_still_applies", "abc\x1b0hld \r", "ac", 1),
     ];
-    let batched = cases
-        .iter()
-        .map(|(context, keys, expected, bells)| BatchedEditingCase {
-            context,
-            keys: keys.as_bytes().to_vec(),
-            expected: expected.as_bytes(),
-            expected_bells: Some(*bells),
-        })
-        .collect::<Vec<_>>();
+    let batched = batched_cases_with_bells(&cases);
     // `p` after a failed yank sees any register left by an earlier read, so
     // keep that row in a batch whose first read starts with an empty register.
     let split = batched
@@ -1147,15 +1121,7 @@ fn bash_and_sushline_vi_operators_skip_non_motion_commands() {
         ("redo", "abc def\x1b0ld.\r", "abc def", 0),
         ("delete_to_end", "abc def\x1b0ldD\r", "abc def", 0),
     ];
-    let batched = cases
-        .iter()
-        .map(|(context, keys, expected, bells)| BatchedEditingCase {
-            context,
-            keys: keys.as_bytes().to_vec(),
-            expected: expected.as_bytes(),
-            expected_bells: Some(*bells),
-        })
-        .collect::<Vec<_>>();
+    let batched = batched_cases_with_bells(&cases);
     assert_batched_editing_cases(std::path::Path::new("/"), inputrc, &[], &batched);
 }
 
@@ -1250,15 +1216,7 @@ fn bash_and_sushline_vi_csi_word_motions_cancel_operator() {
         ("vi_backward_word", "abc def\x1b0ldbZ\r", "bc def", 1),
         ("vi_forward_word", "abc def\x1b0ldwZ\r", "adef", 1),
     ];
-    let batched = cases
-        .iter()
-        .map(|(context, keys, expected, bells)| BatchedEditingCase {
-            context,
-            keys: keys.as_bytes().to_vec(),
-            expected: expected.as_bytes(),
-            expected_bells: Some(*bells),
-        })
-        .collect::<Vec<_>>();
+    let batched = batched_cases_with_bells(&cases);
     assert_batched_editing_cases(std::path::Path::new("/"), inputrc, &[], &batched);
 }
 
@@ -1280,15 +1238,7 @@ fn bash_and_sushline_vi_redo_after_cancelled_operator() {
         ("undo_after_repeated_redo", "abc\x1b0xdq.u.\r", "abc  ", 2),
         ("repeated", "abc\x1b0xd\x1b[C..\r", "bc  ", 2),
     ];
-    let batched = cases
-        .iter()
-        .map(|(context, keys, expected, bells)| BatchedEditingCase {
-            context,
-            keys: keys.as_bytes().to_vec(),
-            expected: expected.as_bytes(),
-            expected_bells: Some(*bells),
-        })
-        .collect::<Vec<_>>();
+    let batched = batched_cases_with_bells(&cases);
     // Redo and undo state carries across reads in one Bash shell; every row
     // needs a fresh read so each observes only its own cancellation.
     for case in &batched {
@@ -2191,15 +2141,7 @@ fn bash_and_sushline_vi_insert_redo_chains_and_counts() {
         ("append_then_append_dot_undo", "a1\x1ba2\x1b.u\r", "a12", 0),
         ("append_then_two_dots", "a1\x1ba2\x1b..\r", "a1222", 0),
     ];
-    let batched = cases
-        .iter()
-        .map(|(context, keys, expected, bells)| BatchedEditingCase {
-            context,
-            keys: keys.as_bytes().to_vec(),
-            expected: expected.as_bytes(),
-            expected_bells: Some(*bells),
-        })
-        .collect::<Vec<_>>();
+    let batched = batched_cases_with_bells(&cases);
     assert_batched_editing_cases(std::path::Path::new("/"), inputrc, &[], &batched);
     // GNU drops the pre-correction text from the repeated insertion;
     // sushline repeats the complete corrected insertion.
@@ -2267,15 +2209,7 @@ fn bash_and_sushline_vi_explicit_dot_counts() {
             0,
         ),
     ];
-    let batched = cases
-        .iter()
-        .map(|(context, keys, expected, bells)| BatchedEditingCase {
-            context,
-            keys: keys.as_bytes().to_vec(),
-            expected: expected.as_bytes(),
-            expected_bells: Some(*bells),
-        })
-        .collect::<Vec<_>>();
+    let batched = batched_cases_with_bells(&cases);
     assert_batched_editing_cases(std::path::Path::new("/"), inputrc, &[], &batched);
 }
 
@@ -2616,15 +2550,7 @@ fn bash_and_sushline_vi_failed_backward_word_motion_rings() {
             2,
         ),
     ];
-    let batched = cases
-        .iter()
-        .map(|(context, keys, expected, bells)| BatchedEditingCase {
-            context,
-            keys: keys.as_bytes().to_vec(),
-            expected: expected.as_bytes(),
-            expected_bells: Some(*bells),
-        })
-        .collect::<Vec<_>>();
+    let batched = batched_cases_with_bells(&cases);
     assert_batched_editing_cases(std::path::Path::new("/"), inputrc, &[], &batched);
 }
 
@@ -2641,15 +2567,7 @@ fn bash_and_sushline_vi_zero_width_change_enters_insert() {
         ("c0_multibyte_insert", "abc\u{1b}0c0αβ\u{1b}\r", "αβabc", 0),
         ("cw_control", "abc def\u{1b}0cwXYZ\u{1b}\r", "XYZ def", 0),
     ];
-    let batched = cases
-        .iter()
-        .map(|(context, keys, expected, bells)| BatchedEditingCase {
-            context,
-            keys: keys.as_bytes().to_vec(),
-            expected: expected.as_bytes(),
-            expected_bells: Some(*bells),
-        })
-        .collect::<Vec<_>>();
+    let batched = batched_cases_with_bells(&cases);
     assert_batched_editing_cases(
         std::path::Path::new("/"),
         inputrc,
@@ -2672,15 +2590,7 @@ fn bash_and_sushline_vi_non_ascii_word_motion_bells() {
         ("non_ascii_column_zero_b", "αβγ\u{1b}0b\r", "αβγ", 1),
         ("non_ascii_column_zero_B", "αβγ\u{1b}0B\r", "αβγ", 1),
     ];
-    let batched = cases
-        .iter()
-        .map(|(context, keys, expected, bells)| BatchedEditingCase {
-            context,
-            keys: keys.as_bytes().to_vec(),
-            expected: expected.as_bytes(),
-            expected_bells: Some(*bells),
-        })
-        .collect::<Vec<_>>();
+    let batched = batched_cases_with_bells(&cases);
     assert_batched_editing_cases(
         std::path::Path::new("/"),
         inputrc,
@@ -2848,15 +2758,7 @@ fn bash_and_sushline_zero_width_change_repeated_dot_point() {
         ),
         ("cw_control", "abc\u{1b}0cwX\u{1b}..iY\u{1b}\r", "YX", 0),
     ];
-    let batched = cases
-        .iter()
-        .map(|(context, keys, expected, bells)| BatchedEditingCase {
-            context,
-            keys: keys.as_bytes().to_vec(),
-            expected: expected.as_bytes(),
-            expected_bells: Some(*bells),
-        })
-        .collect::<Vec<_>>();
+    let batched = batched_cases_with_bells(&cases);
     assert_batched_editing_cases(
         std::path::Path::new("/"),
         rc,
@@ -2894,15 +2796,7 @@ fn bash_and_sushline_counted_zero_width_change_matches_gnu() {
         ),
         ("counted_2c0x", "abc\u{1b}2c0X\u{1b}\r", "Xc", 0),
     ];
-    let batched = cases
-        .iter()
-        .map(|(context, keys, expected, bells)| BatchedEditingCase {
-            context,
-            keys: keys.as_bytes().to_vec(),
-            expected: expected.as_bytes(),
-            expected_bells: Some(*bells),
-        })
-        .collect::<Vec<_>>();
+    let batched = batched_cases_with_bells(&cases);
     assert_batched_editing_cases(std::path::Path::new("/"), rc, &[], &batched);
 }
 

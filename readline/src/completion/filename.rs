@@ -13,7 +13,7 @@ use crate::variables::Variables;
 use history::HistoryBackend;
 use std::borrow::Cow;
 use std::fs;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 

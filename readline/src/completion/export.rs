@@ -246,7 +246,7 @@ fn split_scalar(prefix: &[u8]) -> Option<(usize, usize)> {
 /// Detached/test-only row classification without a live read: there is no
 /// replay here, so the pre-replay predicate keeps its historical role for
 /// scratch editors. Live reads use [`Editor::export_candidate_batched`].
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[allow(clippy::too_many_arguments)]
 fn exported_candidate_bytes(
     word: &[u8],

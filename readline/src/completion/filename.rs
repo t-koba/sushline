@@ -121,11 +121,15 @@ impl CompletionCandidate {
 impl CompletionFileKind {
     fn read(path: &Path) -> Self {
         path.symlink_metadata().map_or(Self::Other, |metadata| {
-            Self::from_metadata(&metadata, || path.is_dir())
+            Self::from_metadata(path, &metadata, || path.is_dir())
         })
     }
 
-    fn from_metadata(metadata: &fs::Metadata, to_directory: impl FnOnce() -> bool) -> Self {
+    fn from_metadata(
+        path: &Path,
+        metadata: &fs::Metadata,
+        to_directory: impl FnOnce() -> bool,
+    ) -> Self {
         if metadata.is_dir() {
             return Self::Directory;
         }
@@ -135,7 +139,7 @@ impl CompletionFileKind {
             };
         }
         if metadata.is_file() {
-            return if metadata_is_executable(metadata) {
+            return if filesystem_file_is_executable(path, metadata) {
                 Self::Executable
             } else {
                 Self::RegularFile
@@ -585,6 +589,25 @@ pub(crate) fn is_executable_file(path: &Path, pathext: Option<&std::ffi::OsStr>)
     }
 }
 
+fn filesystem_file_is_executable(path: &Path, metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        const READLINE_VISIBLE_STATS_EXTENSIONS: &str = ".EXE;.CMD;.BAT;.COM";
+        let _ = metadata;
+        // GNU Readline's Windows visible-stats marker uses a fixed extension
+        // list, not the caller's PATH-search PATHEXT setting.
+        windows_path_extension_is_executable(
+            path,
+            Some(std::ffi::OsStr::new(READLINE_VISIBLE_STATS_EXTENSIONS)),
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        metadata_is_executable(metadata)
+    }
+}
+
 fn metadata_is_executable(metadata: &fs::Metadata) -> bool {
     #[cfg(unix)]
     {
@@ -883,14 +906,9 @@ mod tests {
 
     #[test]
     fn windows_command_extensions_default_only_when_pathext_is_unset() {
-        assert!(windows_path_extension_is_executable(
-            Path::new("tool.EXE"),
-            None
-        ));
-        assert!(windows_path_extension_is_executable(
-            Path::new("script.cmd"),
-            None
-        ));
+        for path in ["tool.EXE", "script.cmd", "batch.BAT", "command.com"] {
+            assert!(windows_path_extension_is_executable(Path::new(path), None));
+        }
         assert!(!windows_path_extension_is_executable(
             Path::new("notes.txt"),
             None
@@ -899,6 +917,29 @@ mod tests {
             Path::new("tool.exe"),
             Some(std::ffi::OsStr::new(""))
         ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_paths_visible_stats_mark_only_readline_executable_extensions() {
+        let root = tempfile::tempdir().expect("visible-stats fixture");
+        for (name, expected) in [
+            ("tool.EXE", Some('*')),
+            ("script.cmd", Some('*')),
+            ("batch.BAT", Some('*')),
+            ("command.com", Some('*')),
+            ("notes.txt", None),
+            ("script.ps1", None),
+            ("extensionless", None),
+        ] {
+            let path = root.path().join(name);
+            fs::write(&path, b"").expect("write visible-stats fixture");
+            assert_eq!(
+                CompletionFileKind::read(&path).visible_stats_marker(),
+                expected,
+                "{name}"
+            );
+        }
     }
 
     #[test]

@@ -51,8 +51,9 @@
 
 ## Completion and large inputs
 
-- Windows command completion filters `PATH` entries by `PATHEXT` instead of
-  treating every regular file as executable.
+- Windows command completion filters `PATH` entries by `PATHEXT`; visible
+  filename stats mark only `.EXE`, `.CMD`, `.BAT` and `.COM` files as
+  executable, case-insensitively.
 - Completion handles long shared prefixes with less work, checks only
   matching `PATH` entries for executability, reuses file metadata during
   filename coloring, and avoids extra filesystem calls when directory-entry

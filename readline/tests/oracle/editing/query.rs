@@ -1640,6 +1640,33 @@ fn bash_readline_and_sushline_retain_match_after_invalid_query_bytes() {
     }
 }
 
+/// An unquoted invalid byte extends the incremental query without losing the
+/// last successful match. Keep Meta conversion off so the byte is delivered as
+/// query input in both editors.
+#[test]
+fn bash_readline_and_sushline_retain_match_after_unquoted_invalid_query_byte() {
+    require_oracle_host();
+    if !host_carries_measured_release() {
+        eprintln!("Invalid-byte retention was measured on Readline 8.3");
+        return;
+    }
+    let history = ["alpha one", "beta two", "alpha three"];
+    let inputrc = "set input-meta on\nset convert-meta off\n";
+    let env = [("LC_ALL", "C.UTF-8")];
+    let keys = b"\x12a\xffb\r";
+    let bash =
+        run_bash_readline_with_inputrc_file_and_history_and_env(keys, inputrc, &history, &env);
+    let sushline =
+        run_sushline_harness_with_inputrc_and_history_and_env(keys, inputrc, &history, &env);
+    assert_bash_sushline_line_and_bells(
+        "unquoted invalid query byte",
+        "alpha three",
+        2,
+        &bash,
+        &sushline,
+    );
+}
+
 /// Ctrl-H and DEL inside an incremental search delete the last query
 /// character on the measured Readline 8.3 host and recompute the match. A
 /// failed deletion rings once, with another bell when the shortened query is

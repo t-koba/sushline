@@ -441,12 +441,8 @@ fn batched_unbound_prefix_matches_fragmented_reads() {
 
 #[test]
 fn batched_invalid_multibyte_chunk_preserves_both_bytes() {
-    // Pin-independent lock: a single `Bytes([0xFF, 0x41])` chunk through the
-    // live dispatch preserves both bytes. Each byte is bound to `self-insert`
-    // in the default map, so `longest_matching_prefix` splits the chunk and
-    // the invalid-byte `insert_bytes` fallback keeps `0xFF`. The
-    // `handle_unbound` `>= 0x80` filter is not reached for this chunk; the
-    // same filter in search/replace accumulation still needs oracle review.
+    // A batched chunk containing an invalid byte and ASCII must preserve
+    // both bytes in the accepted line.
     let terminal = MemoryTerminal::with_events(vec![
         TerminalEvent::Bytes(vec![0xFF, 0x41]),
         TerminalEvent::Bytes(b"\r".to_vec()),

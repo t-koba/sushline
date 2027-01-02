@@ -13,6 +13,8 @@
 
 ## Editing and input
 
+- Keymap prefix checks scale with the queried key instead of scanning every
+  binding for each input byte.
 - Inputrc files accept CRLF endings for bindings, settings, conditionals and
   includes instead of carrying the carriage return into their contents.
 - Shell-style prompt octal escapes preserve their exact output bytes; valid

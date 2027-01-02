@@ -5,6 +5,7 @@ mod vi;
 use std::borrow::{Borrow, Cow};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::ops::Bound::{Excluded, Unbounded};
 
 pub(crate) use commands::{
     BIND_FUNCTION_NAMES, SUSHLINE_VI_REGISTER_COMMAND, bind_function_names,
@@ -734,8 +735,9 @@ impl KeyMap {
         let key = prefixed_key(prefix, bytes);
         self.maps[root]
             .bindings
-            .keys()
-            .any(|seq| seq.bytes().len() > key.len() && seq.bytes().starts_with(key.as_ref()))
+            .range::<[u8], _>((Excluded(key.as_ref()), Unbounded))
+            .next()
+            .is_some_and(|(seq, _)| seq.bytes().starts_with(key.as_ref()))
     }
 
     /// Longest matching nonempty prefix, with a length relative to the requested map.
@@ -747,12 +749,12 @@ impl KeyMap {
     ) -> Option<(usize, &KeyBinding)> {
         let (root, prefix) = map.storage();
         let key = prefixed_key(prefix, bytes);
-        self.maps[root]
-            .bindings
-            .iter()
-            .filter(|(seq, _)| seq.bytes().len() > prefix.len() && key.starts_with(seq.bytes()))
-            .max_by_key(|(seq, _)| seq.bytes().len())
-            .map(|(seq, binding)| (seq.bytes().len() - prefix.len(), binding))
+        let bindings = &self.maps[root].bindings;
+        (prefix.len() + 1..=key.len()).rev().find_map(|len| {
+            bindings
+                .get(&key[..len])
+                .map(|binding| (len - prefix.len(), binding))
+        })
     }
 
     pub fn bindings_for_command_name_in_map(

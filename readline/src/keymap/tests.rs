@@ -55,6 +55,26 @@ fn detects_key_sequence_prefixes() {
 }
 
 #[test]
+fn keymap_prefix_queries_distinguish_exact_and_longer_bindings() {
+    let mut keymap = KeyMap::default();
+    let map = KeyMapName::Emacs;
+    let exact = KeyBinding::Command(EditCommand::Yank);
+    let longer = KeyBinding::Command(EditCommand::BackwardChar);
+    keymap.bind(&map, KeySequence::new(b"a".to_vec()), exact.clone());
+    keymap.bind(&map, KeySequence::new(b"ab".to_vec()), longer.clone());
+
+    assert!(keymap.has_prefix(&map, b""));
+    assert!(keymap.has_prefix(&map, b"a"));
+    assert!(!keymap.has_prefix(&map, b"ab"));
+    assert!(!keymap.has_prefix(&map, b"z"));
+    assert_eq!(keymap.lookup(&map, b"a"), Some(&exact));
+    assert_eq!(
+        keymap.longest_matching_prefix(&map, b"abc"),
+        Some((2, &longer))
+    );
+}
+
+#[test]
 fn vi_register_bind_name_is_added_only_to_the_enabled_sorted_table() {
     assert!(!commands::bind_function_names(false).contains(&"vi-set-register"));
     let enabled = commands::bind_function_names(true);

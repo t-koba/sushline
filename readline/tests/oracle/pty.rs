@@ -1803,6 +1803,29 @@ fn stop_marker_line_complete(output: &[u8], marker: &str) -> bool {
         .any(|byte| matches!(byte, b'\r' | b'\n'))
 }
 
+/// Run a Sushline-only PTY script without requiring the pinned GNU oracle host.
+pub(super) fn run_sushline_steps_with_size_until(
+    command: CommandBuilder,
+    steps: &[(&str, &[u8])],
+    size: PtySize,
+    stop_marker: &str,
+) -> String {
+    let output = run_pty_input_steps_in_dir_with_size_raw_until_count(
+        command,
+        &byte_steps(steps),
+        PtyStepRun {
+            cwd: std::path::Path::new("/"),
+            size,
+            stop_marker,
+            stop_count: 1,
+            timeout: PTY_HANG_BOUND,
+            boundaries: None,
+            require_oracle_host: false,
+        },
+    );
+    lossy_output(&output)
+}
+
 pub(super) fn run_pty_steps_with_size_until(
     command: CommandBuilder,
     steps: &[(&str, &[u8])],
@@ -1878,6 +1901,7 @@ pub(super) fn run_pty_steps_in_dir_with_size_raw_until_count(
             stop_count,
             timeout,
             boundaries: None,
+            require_oracle_host: true,
         },
     )
 }
@@ -2162,6 +2186,7 @@ struct PtyStepRun<'a> {
     stop_count: usize,
     timeout: Duration,
     boundaries: Option<&'a mut Vec<usize>>,
+    require_oracle_host: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -2215,6 +2240,7 @@ pub(super) fn run_pty_steps_with_final_checkpoint(
             stop_count: 1,
             timeout: PTY_HANG_BOUND,
             boundaries: Some(&mut boundaries),
+            require_oracle_host: true,
         },
     );
     assert_eq!(
@@ -2335,6 +2361,7 @@ fn run_pty_steps_until_markers<'a>(
             stop_count: 1,
             timeout: PTY_HANG_BOUND,
             boundaries: None,
+            require_oracle_host: true,
         },
     ))
 }
@@ -2367,7 +2394,9 @@ fn run_pty_input_steps_in_dir_with_size_raw_until_count(
     mut run: PtyStepRun<'_>,
 ) -> Vec<u8> {
     assert!(run.stop_count > 0, "stop marker count must be positive");
-    require_oracle_host();
+    if run.require_oracle_host {
+        require_oracle_host();
+    }
     command.env("TERM", "xterm-256color");
     command.cwd(run.cwd);
     let mut session = PtySession::spawn(command, run.size);

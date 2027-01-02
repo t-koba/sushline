@@ -21,6 +21,8 @@
   UTF-8 sequences keep their grapheme width and invalid bytes count individually.
 - Automatic widening of a wrapped prompt with multiple Readline invisible-marker
   spans preserves prompt, input, and cursor placement without a forced redraw.
+  Long wrapped lines also keep their cursor position under marked ANSI prompts
+  in the C locale.
 - Undo restores the edit before deletions, kills, yanks, vi puts and counted
   replacements, even when the resulting text looks identical. Counted
   overwrite replacements undo as one command; counted Backspace inside the

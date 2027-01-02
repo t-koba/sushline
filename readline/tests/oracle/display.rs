@@ -693,6 +693,63 @@ fn assert_live_resize_redisplay_with_locale(
     assert_eq!(outcomes[0], outcomes[1]);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn sushline_c_locale_wrapped_marked_prompt_keeps_long_line_after_cursor_crossings() {
+    use super::screen::Screen;
+
+    let line = format!("{}xyz", "a".repeat(117));
+    let prompt = "\x01\x1b[32m\x02P> \x01\x1b[0m\x02";
+    let mut after_line = vec![0x07]; // Barrier after the long line renders.
+    after_line.push(0x01); // C-a
+    after_line.extend([0x06; 72]); // Approach the wrap.
+    after_line.extend([0x06; 8]); // Cross it.
+    after_line.extend([0x02; 8]); // Cross back.
+    after_line.extend([0x07, b'\r']); // Capture, then accept.
+
+    let mut command = sushline_harness_command();
+    command.env("SUSHLINE_PROMPT", prompt);
+    command.env(
+        "SUSHLINE_INPUTRC",
+        "set horizontal-scroll-mode off\nset bell-style audible\n",
+    );
+    command.env("SUSHLINE_HISTORY", "");
+    command.env("LC_ALL", "C");
+    let output = run_sushline_steps_with_size_until(
+        command,
+        &[("P> ", line.as_bytes()), ("xyz", &after_line)],
+        pty_size(8, 80),
+        "SUSHLINE_ACCEPTED:",
+    );
+    assert_eq!(
+        accepted_line(&output).as_deref(),
+        Some(line.as_str()),
+        "{output:?}"
+    );
+
+    let bytes = output.as_bytes();
+    let first_bell = bytes
+        .iter()
+        .position(|byte| *byte == 0x07)
+        .expect("first BEL");
+    let second_bell = first_bell
+        + 1
+        + bytes[first_bell + 1..]
+            .iter()
+            .position(|byte| *byte == 0x07)
+            .expect("cursor-crossing BEL");
+    let mut screen = Screen::new(8, 80);
+    screen.feed(&bytes[..=second_bell]);
+    let rows = screen.rows_text();
+    let visible = rows
+        .iter()
+        .filter(|row| !row.is_empty())
+        .cloned()
+        .collect::<String>();
+    assert_eq!(visible, format!("P> {line}"), "{rows:?}; {output:?}");
+    assert_eq!(screen.cursor(), (0, 75), "{rows:?}; {output:?}");
+}
+
 #[cfg(unix)]
 #[test]
 fn unwrapped_ansi_prompt_redisplay_counts_unmarked_escapes() {

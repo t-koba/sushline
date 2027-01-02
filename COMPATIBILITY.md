@@ -776,9 +776,11 @@ Readline 8.2). Further fixtures check 12→40 then 40→80 with no edits, explic
 12→40→12 final explicit-redraw rows/cursor. For a wrapped prompt with two Readline invisible-marker spans,
 automatic widening also preserves the prompt/input alignment and cursor after the input without a forced
 redraw. With green SGR prompt tail at 12→40, GNU leaves eight `3456789>` cells default foreground after
-SIGWINCH while Sushline restores green; both render 16 input cells default.
-This rendering improvement is not general prompt-color, resize, or terminal Unicode-width parity; redraw bytes
-are not compared.
+SIGWINCH while Sushline restores green; both render 16 input cells default. This rendering improvement is not
+general prompt-color, resize, or terminal Unicode-width parity; redraw bytes are not compared.
+
+A Sushline-only Linux [PTY fixture](readline/tests/oracle/display.rs) uses `LC_ALL=C`, an 80-column terminal,
+a marked ANSI prompt, and a 120-byte line. Moving across and back over the wrap keeps the visible line intact and cursor placement correct.
 
 A paired Linux PTY fixture uses `LC_ALL=C`, 80 columns, correctly bracketed green ANSI prompt, and a 90-byte
 ASCII line. First four screen/cursor checkpoints match; at final point zero GNU shows `IC PROMPT> ` plus 69

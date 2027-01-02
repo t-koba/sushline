@@ -878,6 +878,37 @@ fn forward_index_substring_search_handles_after_boundaries_without_overflow() {
 }
 
 #[test]
+fn backward_index_substring_search_handles_before_boundaries_without_underflow() {
+    let mut h = History::new();
+    h.push("needle first");
+    h.push("middle");
+    h.push("needle last");
+    h.reset_cursor();
+
+    for (name, before, expected) in [
+        ("default", None, Some((2, b"needle last".to_vec()))),
+        (
+            "exclusive bound",
+            Some(2),
+            Some((0, b"needle first".to_vec())),
+        ),
+        ("zero bound", Some(0), None),
+        (
+            "past end",
+            Some(usize::MAX),
+            Some((2, b"needle last".to_vec())),
+        ),
+    ] {
+        assert_eq!(
+            h.search_containing_backward_index_bytes(b"needle", before),
+            expected,
+            "{name}"
+        );
+        assert_eq!(h.where_history(), 3, "{name}: search must not move cursor");
+    }
+}
+
+#[test]
 fn index_substring_search_follows_entry_mutations() {
     let mut h = History::new();
     h.push("first");

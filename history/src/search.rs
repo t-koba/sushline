@@ -106,21 +106,12 @@ impl History {
         needle: &[u8],
         before: Option<usize>,
     ) -> Option<(usize, Vec<u8>)> {
-        if needle.is_empty() {
-            return None;
-        }
-        let end = before.unwrap_or(self.entries.len()).min(self.entries.len());
-        let needle_mask = (needle.len() > 1).then(|| byte_bigram_mask(needle));
-        self.entries
-            .range(..end)
-            .enumerate()
-            .rev()
-            .find_map(|(index, entry)| {
-                if needle_mask.is_some_and(|mask| self.search_masks[index] & mask != mask) {
-                    return None;
-                }
-                find_bytes(&entry.line_bytes, needle).map(|_| (index, entry.line_bytes.clone()))
-            })
+        let pos = before
+            .unwrap_or(self.entries.len())
+            .min(self.entries.len())
+            .checked_sub(1)?;
+        self.search_from_pos_bytes(needle, HistoryDirection::Previous, pos, false)
+            .map(|found| (found.entry_index, found.line_bytes))
     }
 
     /// Search forward for a containing byte substring, exclusive of `after`.
@@ -131,24 +122,12 @@ impl History {
         needle: &[u8],
         after: Option<usize>,
     ) -> Option<(usize, Vec<u8>)> {
-        if needle.is_empty() {
-            return None;
-        }
         let start = after
-            .map(|idx| idx.saturating_add(1))
+            .map(|index| index.saturating_add(1))
             .unwrap_or(0)
             .min(self.entries.len());
-        let needle_mask = (needle.len() > 1).then(|| byte_bigram_mask(needle));
-        self.entries
-            .range(start..)
-            .enumerate()
-            .find_map(|(offset, entry)| {
-                let index = start + offset;
-                if needle_mask.is_some_and(|mask| self.search_masks[index] & mask != mask) {
-                    return None;
-                }
-                find_bytes(&entry.line_bytes, needle).map(|_| (index, entry.line_bytes.clone()))
-            })
+        self.search_from_pos_bytes(needle, HistoryDirection::Next, start, false)
+            .map(|found| (found.entry_index, found.line_bytes))
     }
 
     /// Search history using the complete byte-slice needle.

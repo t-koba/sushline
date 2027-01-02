@@ -1301,10 +1301,6 @@ impl History {
     }
 }
 
-fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    find_bytes_with_case(haystack, needle, false)
-}
-
 fn find_bytes_with_case(haystack: &[u8], needle: &[u8], ignore_case: bool) -> Option<usize> {
     if needle.is_empty() {
         return Some(0);

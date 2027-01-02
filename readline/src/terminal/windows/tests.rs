@@ -474,6 +474,31 @@ fn exercise_native_console_lifecycle(console: &TestConsole) {
 }
 
 #[test]
+fn failed_final_restore_releases_console_lease() {
+    let console = TestConsole::new();
+    let original = (console.mode(true), console.mode(false));
+
+    let mut terminal = Terminal::new();
+    terminal.enter_raw_mode().unwrap();
+    let saved_input = std::mem::replace(
+        &mut terminal.console.saved.as_mut().unwrap().input,
+        tempfile::tempfile().unwrap().into(),
+    );
+    assert!(terminal.restore_mode().is_err());
+    drop(terminal);
+
+    // Restore the fixture's input mode through the retained console handle;
+    // the dropped backend had only the injected non-console replacement left.
+    set_mode(&saved_input, original.0).unwrap();
+    assert_eq!((console.mode(true), console.mode(false)), original);
+
+    let mut next = Terminal::new();
+    next.enter_raw_mode().unwrap();
+    next.restore_mode().unwrap();
+    assert_eq!((console.mode(true), console.mode(false)), original);
+}
+
+#[test]
 fn native_console_editor_accepts_utf8_with_utf8_defaults() {
     let console = TestConsole::new();
     let config = || crate::Config {

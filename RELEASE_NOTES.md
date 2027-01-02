@@ -73,8 +73,11 @@
   and repeated-text allocation failure returns `ReadlineError::Io`
   (`OutOfMemory`).
 
-## Terminal signals
+## Terminal ownership and signals
 
+- Final Windows console cleanup retries mode restoration and releases its
+  process-wide lease if restoration still fails, so a stale lease cannot block
+  later terminals.
 - Unix signal events and pending resize notifications remain with the
   terminal that caught them through restoration, re-entry and saved-handler
   delivery. End-of-read handoff releases ownership without an extra raw-mode

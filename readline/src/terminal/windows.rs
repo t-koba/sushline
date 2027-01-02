@@ -341,6 +341,16 @@ impl Console {
     }
 }
 
+impl Drop for Console {
+    fn drop(&mut self) {
+        if self.saved.is_some() && self.restore().is_err() {
+            // The last owner cannot retry after its handles are dropped.
+            // Do not leave the process-wide lease permanently occupied.
+            ACTIVE.store(false, Ordering::SeqCst);
+        }
+    }
+}
+
 /// Decode bytes for the UTF-16 console: valid UTF-8 scalars pass through
 /// and each invalid byte becomes one U+FFFD cell, matching the one-cell-per-
 /// invalid-byte accounting used for prompts and line content, so an invalid

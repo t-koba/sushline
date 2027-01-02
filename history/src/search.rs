@@ -246,12 +246,15 @@ impl History {
         if needle.is_empty() || self.entries.is_empty() {
             return None;
         }
+        let prefilter = !anchored && needle.len() > 1;
+        let needle_mask = if prefilter {
+            byte_bigram_mask(needle)
+        } else {
+            0
+        };
         match direction {
             HistoryDirection::Previous => {
                 let end = pos.min(self.entries.len().saturating_sub(1));
-                let needle_mask = byte_bigram_mask(needle);
-                // A one-byte ignore-case query has no bigram bits to filter on.
-                let prefilter = !anchored && (!ignore_case || needle.len() > 1);
                 let finder = memchr::memmem::FinderRev::new(needle);
                 self.entries
                     .range(..=end)
@@ -283,13 +286,17 @@ impl History {
                     .range(start..)
                     .enumerate()
                     .find_map(|(offset, entry)| {
+                        let index = start + offset;
+                        if prefilter && self.search_masks[index] & needle_mask != needle_mask {
+                            return None;
+                        }
                         let byte_offset = if anchored {
                             starts_with_bytes(&entry.line_bytes, needle, ignore_case).then_some(0)
                         } else {
                             find_bytes_with_case(&entry.line_bytes, needle, ignore_case)
                         }?;
                         Some(HistorySearchMatch {
-                            entry_index: start + offset,
+                            entry_index: index,
                             byte_offset,
                             line_bytes: entry.line_bytes.clone(),
                         })

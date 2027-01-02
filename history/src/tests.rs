@@ -61,7 +61,7 @@ fn restore_line_and_undo_restores_search_mask_and_modified_flag() {
 }
 
 #[test]
-fn previous_search_matches_reference_after_mutations() {
+fn search_matches_reference_after_mutations() {
     fn check(history: &History) {
         let mut needles: Vec<&[u8]> = vec![
             b"",
@@ -77,7 +77,7 @@ fn previous_search_matches_reference_after_mutations() {
             b"\xff\x80",
             b"\x80\x00",
         ];
-        // Every substring must survive the filter, including raw bytes.
+        // Every substring must match in both directions, including raw bytes.
         for entry in history.entries() {
             for start in 0..entry.line_bytes.len() {
                 for end in start + 1..=entry.line_bytes.len() {
@@ -85,49 +85,77 @@ fn previous_search_matches_reference_after_mutations() {
                 }
             }
         }
-        for needle in needles {
-            for pos in 0..=history.len() {
-                for (anchored, ignore_case) in [(false, false), (true, false), (false, true)] {
-                    let expected =
-                        history
-                            .entries()
-                            .iter()
-                            .enumerate()
-                            .rev()
-                            .find_map(|(index, entry)| {
-                                if index > pos || needle.is_empty() {
-                                    return None;
-                                }
-                                let byte_offset =
-                                    entry.line_bytes.windows(needle.len()).rposition(|bytes| {
+        for direction in [HistoryDirection::Previous, HistoryDirection::Next] {
+            for needle in needles.iter().copied() {
+                for pos in 0..=history.len() {
+                    for (anchored, ignore_case) in [(false, false), (true, false), (false, true)] {
+                        let matches_entry = |entry: &super::HistoryEntry, backward: bool| {
+                            if needle.is_empty() {
+                                return None;
+                            }
+                            let byte_offset = if anchored {
+                                let prefix = entry.line_bytes.get(..needle.len())?;
+                                let equal = if ignore_case {
+                                    prefix.eq_ignore_ascii_case(needle)
+                                } else {
+                                    prefix == needle
+                                };
+                                equal.then_some(0)?
+                            } else {
+                                let mut matches = entry
+                                    .line_bytes
+                                    .windows(needle.len())
+                                    .enumerate()
+                                    .filter(|(_, bytes)| {
                                         if ignore_case {
                                             bytes.eq_ignore_ascii_case(needle)
                                         } else {
-                                            bytes == needle
+                                            *bytes == needle
                                         }
-                                    })?;
-                                let byte_offset = if anchored {
-                                    entry.line_bytes.starts_with(needle).then_some(0)?
+                                    })
+                                    .map(|(index, _)| index);
+                                if backward {
+                                    matches.next_back()?
                                 } else {
-                                    byte_offset
-                                };
-                                Some(HistorySearchMatch {
-                                    entry_index: index,
-                                    byte_offset,
-                                    line_bytes: entry.line_bytes.clone(),
-                                })
-                            });
-                    assert_eq!(
-                        history.search_from_pos_bytes_with_case(
-                            needle,
-                            HistoryDirection::Previous,
-                            pos,
-                            anchored,
-                            ignore_case,
-                        ),
-                        expected,
-                        "needle={needle:?}, pos={pos}, anchored={anchored}, ignore_case={ignore_case}",
-                    );
+                                    matches.next()?
+                                }
+                            };
+                            Some(byte_offset)
+                        };
+                        let candidates = history.entries().iter().enumerate();
+                        let expected = match direction {
+                            HistoryDirection::Previous => candidates
+                                .rev()
+                                .filter(|(index, _)| *index <= pos)
+                                .find_map(|(entry_index, entry)| {
+                                    Some(HistorySearchMatch {
+                                        entry_index,
+                                        byte_offset: matches_entry(entry, true)?,
+                                        line_bytes: entry.line_bytes.clone(),
+                                    })
+                                }),
+                            HistoryDirection::Next => candidates
+                                .filter(|(index, _)| *index >= pos)
+                                .find_map(|(entry_index, entry)| {
+                                    Some(HistorySearchMatch {
+                                        entry_index,
+                                        byte_offset: matches_entry(entry, false)?,
+                                        line_bytes: entry.line_bytes.clone(),
+                                    })
+                                }),
+                        };
+                        assert_eq!(
+                            history.search_from_pos_bytes_with_case(
+                                needle,
+                                direction,
+                                pos,
+                                anchored,
+                                ignore_case,
+                            ),
+                            expected,
+                            "needle={needle:?}, direction={direction:?}, pos={pos}, anchored={anchored}, ignore_case={ignore_case}",
+                        );
+                    }
                 }
             }
         }

@@ -17,7 +17,9 @@ impl History {
         current: Vec<u8>,
         ignore_case: bool,
     ) -> Option<Vec<u8>> {
-        self.search_backward_matching(current, |line| starts_with_bytes(line, prefix, ignore_case))
+        self.search_backward_matching(current, Some(prefix), |line| {
+            starts_with_bytes(line, prefix, ignore_case)
+        })
     }
 
     /// Search backward from the cursor for an entry matching `matches`.
@@ -27,6 +29,7 @@ impl History {
     fn search_backward_matching(
         &mut self,
         current: Vec<u8>,
+        prefilter: Option<&[u8]>,
         matches: impl Fn(&[u8]) -> bool,
     ) -> Option<Vec<u8>> {
         if self.offset_beyond_end() || self.entries.is_empty() {
@@ -36,10 +39,17 @@ impl History {
             self.current_edit = current;
         }
         let start = self.cursor.unwrap_or(self.entries.len());
+        let prefilter_mask = prefilter
+            .filter(|needle| needle.len() > 1)
+            .map(byte_bigram_mask);
         let found = self
             .entries
             .range(..start)
-            .rposition(|entry| matches(&entry.line_bytes))?;
+            .enumerate()
+            .rposition(|(index, entry)| {
+                prefilter_mask.is_none_or(|mask| self.search_masks[index] & mask == mask)
+                    && matches(&entry.line_bytes)
+            })?;
         self.cursor = Some(found);
         Some(self.entries[found].line_bytes.clone())
     }
@@ -374,7 +384,7 @@ impl History {
         current: Vec<u8>,
         ignore_case: bool,
     ) -> Option<Vec<u8>> {
-        self.search_backward_matching(current, |line| {
+        self.search_backward_matching(current, None, |line| {
             find_bytes_with_case(line, needle, ignore_case).is_some()
         })
     }

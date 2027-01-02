@@ -19,6 +19,8 @@
   includes instead of carrying the carriage return into their contents.
 - Shell-style prompt octal escapes preserve their exact output bytes; valid
   UTF-8 sequences keep their grapheme width and invalid bytes count individually.
+- Automatic widening of a wrapped prompt with multiple Readline invisible-marker
+  spans preserves prompt, input, and cursor placement without a forced redraw.
 - Undo restores the edit before deletions, kills, yanks, vi puts and counted
   replacements, even when the resulting text looks identical. Counted
   overwrite replacements undo as one command; counted Backspace inside the

@@ -773,8 +773,10 @@ wrapped-prompt metadata on handled `SIGWINCH`: widening `LONGPROMPT012\n3456789>
 12→40 leaves GNU prior rows `["LONGPROMPT01", "2", "3456789>abcdefghijklmnop"]` at `(2, 24)`, while Sushline
 redraws `["LONGPROMPT012", "3456789>abcdefghijklmnop"]` at `(1, 24)` with the same accepted line (skipped on
 Readline 8.2). Further fixtures check 12→40 then 40→80 with no edits, explicit-redraw 12→40 at `(1, 24)`, and
-12→40→12 final explicit-redraw rows/cursor. With green SGR prompt tail at 12→40, GNU leaves eight `3456789>`
-cells default foreground after SIGWINCH while Sushline restores green; both render 16 input cells default.
+12→40→12 final explicit-redraw rows/cursor. For a wrapped prompt with two Readline invisible-marker spans,
+automatic widening also preserves the prompt/input alignment and cursor after the input without a forced
+redraw. With green SGR prompt tail at 12→40, GNU leaves eight `3456789>` cells default foreground after
+SIGWINCH while Sushline restores green; both render 16 input cells default.
 This rendering improvement is not general prompt-color, resize, or terminal Unicode-width parity; redraw bytes
 are not compared.
 

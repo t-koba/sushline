@@ -125,19 +125,23 @@ impl CompletionEdit {
 }
 
 fn contains_unescaped_double_quote(bytes: &[u8]) -> bool {
-    // An even run of backslashes leaves a following double quote unescaped.
+    unescaped_quote_index(bytes, b'"').is_some()
+}
+
+// An even run of backslashes leaves the following delimiter unescaped.
+pub(super) fn unescaped_quote_index(bytes: &[u8], quote: u8) -> Option<usize> {
     let mut preceding_backslashes = 0;
-    for byte in bytes {
+    for (index, byte) in bytes.iter().enumerate() {
         if *byte == b'\\' {
             preceding_backslashes += 1;
         } else {
-            if *byte == b'"' && preceding_backslashes % 2 == 0 {
-                return true;
+            if *byte == quote && preceding_backslashes % 2 == 0 {
+                return Some(index);
             }
             preceding_backslashes = 0;
         }
     }
-    false
+    None
 }
 
 pub(super) fn retained_completion_prefix(

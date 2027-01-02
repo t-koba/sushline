@@ -44,21 +44,7 @@ pub(super) fn is_custom_ansi_c_quote(
 }
 
 pub(super) fn has_ansi_c_closer(bytes: &[u8]) -> bool {
-    if !bytes.starts_with(b"$'") {
-        return false;
-    }
-    let mut preceding_backslashes = 0;
-    for &byte in &bytes[2..] {
-        if byte == b'\'' && preceding_backslashes % 2 == 0 {
-            return true;
-        }
-        if byte == b'\\' {
-            preceding_backslashes += 1;
-        } else {
-            preceding_backslashes = 0;
-        }
-    }
-    false
+    bytes.starts_with(b"$'") && unescaped_quote_index(&bytes[2..], b'\'').is_some()
 }
 
 pub(super) fn preserve_quoted_filename_closer(
@@ -135,15 +121,7 @@ pub(super) struct CandidateSelection {
 // Include the actual closer, but not adjacent shell words. Whitespace and escaped
 // quotes within the open double-quoted filename are still part of its raw suffix.
 fn double_quoted_filename_suffix(raw_suffix: &[u8]) -> &[u8] {
-    let mut index = 0;
-    while let Some(byte) = raw_suffix.get(index) {
-        match byte {
-            b'\\' => index += 2,
-            b'"' => return &raw_suffix[..=index],
-            _ => index += 1,
-        }
-    }
-    raw_suffix
+    unescaped_quote_index(raw_suffix, b'"').map_or(raw_suffix, |index| &raw_suffix[..=index])
 }
 
 fn shell_filename_suffix_overlap_len(

@@ -1187,16 +1187,11 @@ fn normalize_variable_value(name: &str, value: &str) -> Option<String> {
         }
         return Some(unquoted.to_ascii_lowercase());
     }
-    if matches!(
-        name,
-        "active-region-start-color"
-            | "active-region-end-color"
-            | "emacs-mode-string"
-            | "vi-cmd-mode-string"
-            | "vi-ins-mode-string"
-    ) {
+    if ESCAPE_DECODED_STRING_VARIABLES.contains(&name) {
+        let preserve_single_quotes = name != "isearch-terminators";
         return Some(if is_quoted(value) {
-            decode_inputrc_string(value, true).unwrap_or_else(|_| value.to_string())
+            decode_inputrc_string(value, preserve_single_quotes)
+                .unwrap_or_else(|_| value.to_string())
         } else {
             value.to_string()
         });
@@ -1204,13 +1199,6 @@ fn normalize_variable_value(name: &str, value: &str) -> Option<String> {
     if name == "comment-begin" {
         return Some(if is_double_quoted(value) {
             value[1..value.len() - 1].to_string()
-        } else {
-            value.to_string()
-        });
-    }
-    if name == "isearch-terminators" {
-        return Some(if is_quoted(value) {
-            decode_inputrc_string(value, false).unwrap_or_else(|_| value.to_string())
         } else {
             value.to_string()
         });
@@ -1235,15 +1223,7 @@ fn normalize_variable_value(name: &str, value: &str) -> Option<String> {
 }
 
 fn normalize_variable_value_bytes(name: &str, value: &str) -> Option<Vec<u8>> {
-    if matches!(
-        name,
-        "active-region-start-color"
-            | "active-region-end-color"
-            | "isearch-terminators"
-            | "emacs-mode-string"
-            | "vi-cmd-mode-string"
-            | "vi-ins-mode-string"
-    ) {
+    if ESCAPE_DECODED_STRING_VARIABLES.contains(&name) {
         return Some(if is_quoted(value) {
             let preserve_single_quotes = name != "isearch-terminators";
             decode_inputrc_value_bytes(value, preserve_single_quotes).ok()?
@@ -1297,6 +1277,15 @@ fn decode_inputrc_bytes(value: &str, meta_prefix: bool) -> Result<Vec<u8>, Strin
     let keyseq = KeySequence::parse_with_meta(&format!("\"{inner}\""), meta_prefix)?;
     Ok(keyseq.bytes().to_vec())
 }
+
+const ESCAPE_DECODED_STRING_VARIABLES: &[&str] = &[
+    "active-region-start-color",
+    "active-region-end-color",
+    "emacs-mode-string",
+    "vi-cmd-mode-string",
+    "vi-ins-mode-string",
+    "isearch-terminators",
+];
 
 /// Non-boolean variables GNU Readline 8.3 accepts in a `set` directive,
 /// plus Sushline's own string variables.

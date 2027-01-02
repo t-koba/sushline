@@ -343,10 +343,8 @@ fn history_with_search_pair_at_cursor() -> History {
 
 #[test]
 fn batched_plain_input_matches_fragmented_reads() {
-    // Live batching may deliver several keys in one `Bytes` chunk; the
-    // one-byte path saw them separately. Rows merge
-    // `batched_numeric_continuation_matches_fragmented_reads` ("numeric") and
-    // `batched_mixed_control_and_multibyte_matches_fragmented_reads` ("mixed").
+    // Batched and fragmented input must agree for numeric arguments and
+    // mixed control/multibyte input.
     let cases = [
         (
             "numeric",
@@ -395,10 +393,8 @@ fn batched_plain_input_matches_fragmented_reads() {
 
 #[test]
 fn batched_unbound_prefix_matches_fragmented_reads() {
-    // A keymap miss rings once and drops the prefix whether the bytes arrive
-    // together or one at a time; later text is kept. Rows merge
-    // `batched_unbound_csi_prefix_matches_fragmented_reads` ("csi") and
-    // `batched_unbound_ctrl_x_matches_fragmented_reads` ("ctrl-x").
+    // An unbound prefix rings once and is discarded for both delivery shapes;
+    // following text remains intact.
     let cases = [
         (
             "csi",
@@ -467,15 +463,8 @@ fn batched_invalid_multibyte_chunk_preserves_both_bytes() {
 
 #[test]
 fn batched_search_accumulation_matches_fragmented_reads() {
-    // Search accumulation must treat a batched query chunk like split reads.
-    // Rows merge
-    // `batched_invalid_search_chunk_preserves_ascii_like_fragmented_reads`
-    // ("invalid"),
-    // `batched_invalid_non_incremental_search_chunk_matches_fragmented_reads`
-    // ("non-incremental-invalid"),
-    // `batched_search_control_matches_fragmented_reads` ("direction-toggle"),
-    // and `batched_non_incremental_query_plus_enter_matches_fragmented_reads`
-    // ("enter").
+    // Incremental and non-incremental searches must behave the same when
+    // query bytes and terminating keys arrive batched or fragmented.
     let cases = [
         (
             "invalid",
@@ -553,12 +542,8 @@ fn valid_query_after_raw_history_match_keeps_the_match_on_accept() {
 
 #[test]
 fn batched_display_changes_draw_like_split_reads() {
-    // A key that changes the display without running a command, like the
-    // query of a search or the target of the vi character search, redraws
-    // at once, so a batch that carries such a key with the command
-    // before it draws like the split reads. Rows also merge
-    // `batched_search_query_draws_like_split_reads` ("incremental-query"),
-    // whose drawings must additionally show the query text.
+    // Search queries, vi character-search targets, and overwrite targets
+    // redraw identically when delivered in one batch or separate events.
     fn run(inputrc: &str, events: Vec<Vec<u8>>) -> (String, Vec<u16>) {
         let terminal = super::MemoryTerminal::with_events(
             events.into_iter().map(TerminalEvent::Bytes).collect(),
@@ -630,22 +615,9 @@ fn batched_display_changes_draw_like_split_reads() {
 }
 #[test]
 fn batched_vi_pending_unit_matches_fragmented_reads() {
-    // A pending vi key consumes one unit (`r` replaces, `f` searches, `m`
-    // marks, `Q` selects the Sushline register); trailing bytes are separate
-    // input. Rows merge
-    // `batched_vi_replace_remainder_matches_fragmented_reads` ("replace"),
-    // `batched_vi_char_search_remainder_matches_fragmented_reads`
-    // ("char-search"), `batched_vi_mark_remainder_matches_fragmented_reads`
-    // ("mark"), `batched_vi_register_remainder_matches_fragmented_reads`
-    // ("register"),
-    // `batched_vi_pending_invalid_chunk_matches_fragmented_reads`
-    // ("mark-invalid"),
-    // `batched_vi_replace_invalid_chunk_matches_fragmented_reads`
-    // ("replace-invalid"),
-    // `batched_vi_char_search_invalid_chunk_matches_fragmented_reads`
-    // ("char-search-invalid"), and
-    // `batched_vi_register_invalid_chunk_matches_fragmented_reads`
-    // ("register-invalid").
+    // A pending vi key consumes one unit; trailing bytes are dispatched
+    // separately. The cases cover replacement, character search, marks, and
+    // registers with valid and invalid targets.
     const VI: &str = "set editing-mode vi";
     const VI_REGISTERS: &str = "set editing-mode vi\nset sushline-vi-registers on";
     let cases = [
@@ -848,11 +820,8 @@ fn vi_register_extension_runs_through_execute_named_command() {
 
 #[test]
 fn batched_named_command_matches_fragmented_reads() {
-    // Named-command text mixed with Enter or invalid bytes in one chunk must
-    // behave like split reads. Rows merge
-    // `batched_named_command_enter_matches_fragmented_reads` ("enter") and
-    // `batched_named_command_invalid_chunk_matches_fragmented_reads`
-    // ("invalid-query").
+    // Named-command text, termination, and invalid bytes must behave the same
+    // whether input arrives in one chunk or separate events.
     const INPUTRC: &str = "\"\\C-o\": execute-named-command";
     let cases = [
         (

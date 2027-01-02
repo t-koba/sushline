@@ -402,6 +402,7 @@ fn byte_substring_matching_preserves_boundaries_and_case() {
     );
     assert_eq!(find_bytes_with_case(b"xABC", b"abc", false), None);
     assert_eq!(find_bytes_with_case(b"xABC", b"abc", true), Some(1));
+    assert_eq!(find_bytes_with_case(b"aBaBA", b"AbA", true), Some(0));
 }
 
 #[test]

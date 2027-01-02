@@ -1304,12 +1304,22 @@ fn find_bytes_with_case(haystack: &[u8], needle: &[u8], ignore_case: bool) -> Op
     if !ignore_case {
         return memchr::memmem::find(haystack, needle);
     }
-    haystack
-        .windows(needle.len())
-        .position(|window| bytes_equal(window, needle, ignore_case))
+    let last_start = haystack.len().checked_sub(needle.len())?;
+    let candidates = &haystack[..=last_start];
+    let lower = needle[0].to_ascii_lowercase();
+    let upper = needle[0].to_ascii_uppercase();
+    if lower == upper {
+        case_insensitive_candidates(haystack, needle, memchr::memchr_iter(lower, candidates))
+    } else {
+        case_insensitive_candidates(
+            haystack,
+            needle,
+            memchr::memchr2_iter(lower, upper, candidates),
+        )
+    }
 }
 
-fn rfind_case_insensitive_candidates(
+fn case_insensitive_candidates(
     haystack: &[u8],
     needle: &[u8],
     positions: impl Iterator<Item = usize>,
@@ -1334,9 +1344,9 @@ fn rfind_bytes_with_case(haystack: &[u8], needle: &[u8], ignore_case: bool) -> O
     let lower = needle[0].to_ascii_lowercase();
     let upper = needle[0].to_ascii_uppercase();
     if lower == upper {
-        rfind_case_insensitive_candidates(haystack, needle, memchr::memrchr_iter(lower, candidates))
+        case_insensitive_candidates(haystack, needle, memchr::memrchr_iter(lower, candidates))
     } else {
-        rfind_case_insensitive_candidates(
+        case_insensitive_candidates(
             haystack,
             needle,
             memchr::memrchr2_iter(lower, upper, candidates),

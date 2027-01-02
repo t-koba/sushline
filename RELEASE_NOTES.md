@@ -58,7 +58,8 @@
 
 - Windows command completion filters `PATH` entries by `PATHEXT`; Windows
   visible and colored filename stats use Readline's fixed `.EXE`, `.CMD`,
-  `.BAT` and `.COM` executable extensions, case-insensitively.
+  `.BAT` and `.COM` executable extensions, case-insensitively. Native filename
+  completion preserves path separators when quoting punctuation and brace names.
 - Completion handles long shared prefixes with less work, checks only
   matching `PATH` entries for executability, reuses file metadata during
   filename coloring, and avoids extra filesystem calls when directory-entry

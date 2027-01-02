@@ -343,7 +343,15 @@ pub(super) fn quote_filename_bytes_with_separators(
                 | b'?'
         ) || (*byte == b'\\' && !native_separators)
             || (*byte == b']' && escape_closing_brackets)
-            || (escape_brace_expansion && matches!(*byte, b'}' | b','))
+            // Native mode escapes `{` itself, so `,` needs no escape and
+            // cannot be mistaken for a native path separator on dequoting.
+            || (escape_brace_expansion && (*byte == b'}' || (!native_separators && *byte == b',')))
+            // The native dequoter treats a backslash before these bytes as a
+            // shell escape. Add one after a path separator so both survive.
+            || (native_separators
+                && index > 0
+                && bytes[index - 1] == b'\\'
+                && native_filename_escape(*byte))
             || (index == 0
                 && ((*byte == b'~' && escape_leading_tilde)
                     || (*byte == b'#' && escape_leading_hash)))
@@ -538,9 +546,8 @@ mod tests {
         }
     }
 
-    #[cfg(windows)]
     #[test]
-    fn windows_paths_unc_prefix_round_trips_with_shell_escapes() {
+    fn native_windows_paths_round_trip_with_shell_escapes() {
         for (value, expected) in [
             (
                 br"\\server\share\dir\".as_slice(),
@@ -550,6 +557,8 @@ mod tests {
                 br"\\server\share\dir name[x]\child&file",
                 br"\\server\share\dir\ name\[x\]\child\&file",
             ),
+            (br"C:\dir\]a\}b\~c\#d", br"C:\dir\\]a\\}b\\~c\\#d"),
+            (br"C:\dir\{a,b}", br"C:\dir\\{a,b\}"),
         ] {
             let mut word = value.to_vec();
             for _ in 0..2 {

@@ -1970,7 +1970,7 @@ fn bash_and_sushline_pin_incremental_search_continuation_after_resize() {
         "-i",
         "-c",
         &format!(
-            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; unset HISTTIMEFORMAT HISTCONTROL HISTIGNORE; history -c; {seed}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
+            r#"{BASH_TTY_SETUP}; unset HISTTIMEFORMAT HISTCONTROL HISTIGNORE; history -c; {seed}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
         ),
     ]);
     let mut sushline_command = sushline_harness_command();

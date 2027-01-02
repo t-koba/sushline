@@ -17,6 +17,9 @@ use std::time::{Duration, Instant};
 
 pub(super) const READY_PROMPT: &str = "SUSHLINE_READY>";
 
+pub(super) const BASH_TTY_SETUP: &str =
+    "stty status undef dsusp undef lnext undef 2>/dev/null || true";
+
 /// A terminal size for text layout: `rows` by `cols`, with no pixel size.
 pub(super) fn pty_size(rows: u16, cols: u16) -> PtySize {
     PtySize {
@@ -57,7 +60,7 @@ pub(super) fn run_bash_readline_with_setup(keys: &[u8], setup: &str) -> String {
         "-i",
         "-c",
         &format!(
-            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; {setup}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
+            r#"{BASH_TTY_SETUP}; {setup}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
         ),
     ]);
     run_pty_with_size(command, keys, pty_size(24, 80))
@@ -361,7 +364,7 @@ pub(super) fn run_bash_readline_eof_with_inputrc(keys: &[u8], inputrc: &str) -> 
         "-i",
         "-c",
         &format!(
-            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; if IFS= read -r -e -p "{READY_PROMPT}" line; then printf 'SUSHLINE_ACCEPTED:%s\n' "$line"; else printf 'SUSHLINE_EOF\n'; fi"#
+            r#"{BASH_TTY_SETUP}; if IFS= read -r -e -p "{READY_PROMPT}" line; then printf 'SUSHLINE_ACCEPTED:%s\n' "$line"; else printf 'SUSHLINE_EOF\n'; fi"#
         ),
     ]);
     run_pty_until(command, keys, "SUSHLINE_EOF")
@@ -428,7 +431,7 @@ pub(super) fn run_bash_readline_paused_with_bindings(
         "-i",
         "-c",
         &format!(
-            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; if [ -n {bind_command} ]; then bind {bind_command}; fi; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
+            r#"{BASH_TTY_SETUP}; if [ -n {bind_command} ]; then bind {bind_command}; fi; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
         ),
     ]);
     run_pty_paused_until(command, before, pause, after, "SUSHLINE_ACCEPTED:")
@@ -547,7 +550,7 @@ pub(super) fn run_bash_readline_with_term_and_size(
         "-i",
         "-c",
         &format!(
-            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
+            r#"{BASH_TTY_SETUP}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
         ),
     ]);
     run_pty_with_size_until_preserving_term(command, keys, size, "SUSHLINE_ACCEPTED:")
@@ -611,7 +614,7 @@ pub(super) fn run_bash_readline_with_inputrc_file_and_env_and_size(
         "-i",
         "-c",
         &format!(
-            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
+            r#"{BASH_TTY_SETUP}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
         ),
     ]);
     run_pty_with_size(command, keys, size)
@@ -639,7 +642,7 @@ pub(super) fn run_bash_readline_inputrc_until_screen_row(
         "-i",
         "-c",
         &format!(
-            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; {history_commands}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
+            r#"{BASH_TTY_SETUP}; {history_commands}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
         ),
     ]);
     lossy_output(&run_pty_until_screen_row_raw(command, keys, size, row, env))
@@ -719,7 +722,7 @@ pub(super) fn bash_readline_with_inputrc_and_env_command(
         "-i",
         "-c",
         &format!(
-            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
+            r#"{BASH_TTY_SETUP}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
         ),
     ]);
     (command, dir)
@@ -772,7 +775,7 @@ pub(super) fn run_bash_programmable_completion_in_dir(
     // Unit separator in BASH_COMPLETION_REPLY splits fixture candidates for multi-match probes.
     let rcfile = format!(
         r#"PS1='{READY_PROMPT}'
-stty status undef dsusp undef lnext undef 2>/dev/null || true
+{BASH_TTY_SETUP}
 _none() {{ BASH_COMPLETION_INVOKED=1; COMPREPLY=(); if [[ -n $BASH_COMPLETION_REPLY ]]; then IFS=$'\x1f' read -r -a COMPREPLY <<< "$BASH_COMPLETION_REPLY"; fi; }}
 complete -F _none {options} echo
 bind -x '"\C-g": printf "BASH_COMPLETION_INVOKED:%s\n" "${{BASH_COMPLETION_INVOKED-}}"; printf "BASH_READLINE_HEX:"; printf "%s" "$READLINE_LINE" | od -An -tx1 | tr -d " \n"; printf "\n"'"#
@@ -811,7 +814,7 @@ pub(super) fn run_bash_readline_with_inputrc_file_and_env_removing(
         "-i",
         "-c",
         &format!(
-            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
+            r#"{BASH_TTY_SETUP}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
         ),
     ]);
     run_pty(command, keys)
@@ -846,7 +849,7 @@ pub(super) fn run_bash_readline_with_inputrc_file_and_history_and_env(
         "-i",
         "-c",
         &format!(
-            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; {history_commands}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
+            r#"{BASH_TTY_SETUP}; {history_commands}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
         ),
     ]);
     run_pty(command, keys)
@@ -917,7 +920,7 @@ pub(super) fn run_bash_readline_with_reloaded_inputrc_and_history(
         "-i",
         "-c",
         &format!(
-            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; {history_commands}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
+            r#"{BASH_TTY_SETUP}; {history_commands}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
         ),
     ]);
     run_pty_after_prompt(command, keys, || {
@@ -945,7 +948,7 @@ pub(super) fn run_bash_readline_with_inputrc_path_and_env(
         "-i",
         "-c",
         &format!(
-            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
+            r#"{BASH_TTY_SETUP}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
         ),
     ]);
     run_pty(command, keys)
@@ -968,7 +971,7 @@ pub(super) fn run_bash_readline_two_reads_with_inputrc_file_and_history(
         "-i",
         "-c",
         &format!(
-            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; {history_commands}; IFS= read -r -e -p "{READY_PROMPT}" line1; printf 'SUSHLINE_ACCEPTED_1:%s\n' "$line1"; IFS= read -r -e -p "{READY_PROMPT}" line2; printf 'SUSHLINE_ACCEPTED_2:%s\n' "$line2""#
+            r#"{BASH_TTY_SETUP}; {history_commands}; IFS= read -r -e -p "{READY_PROMPT}" line1; printf 'SUSHLINE_ACCEPTED_1:%s\n' "$line1"; IFS= read -r -e -p "{READY_PROMPT}" line2; printf 'SUSHLINE_ACCEPTED_2:%s\n' "$line2""#
         ),
     ]);
     run_pty_until(command, keys, "SUSHLINE_ACCEPTED_2:")
@@ -989,7 +992,7 @@ pub(super) fn run_bash_readline_three_reads_with_inputrc_file(
         "-i",
         "-c",
         &format!(
-            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{READY_PROMPT}" line1; printf 'SUSHLINE_ACCEPTED_1:%s\n' "$line1"; IFS= read -r -e -p "{READY_PROMPT}" line2; printf 'SUSHLINE_ACCEPTED_2:%s\n' "$line2"; IFS= read -r -e -p "{READY_PROMPT}" line3; printf 'SUSHLINE_ACCEPTED_3:%s\n' "$line3""#
+            r#"{BASH_TTY_SETUP}; IFS= read -r -e -p "{READY_PROMPT}" line1; printf 'SUSHLINE_ACCEPTED_1:%s\n' "$line1"; IFS= read -r -e -p "{READY_PROMPT}" line2; printf 'SUSHLINE_ACCEPTED_2:%s\n' "$line2"; IFS= read -r -e -p "{READY_PROMPT}" line3; printf 'SUSHLINE_ACCEPTED_3:%s\n' "$line3""#
         ),
     ]);
     run_pty_until(command, keys, "SUSHLINE_ACCEPTED_3:")
@@ -1031,7 +1034,7 @@ pub(super) fn run_bash_readline_with_size_and_env(
         "-i",
         "-c",
         &format!(
-            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; {history_commands}; if [ -n {bind_command} ]; then bind {bind_command}; fi; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
+            r#"{BASH_TTY_SETUP}; {history_commands}; if [ -n {bind_command} ]; then bind {bind_command}; fi; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
         ),
     ]);
     run_pty_with_size(command, keys, size)
@@ -1447,7 +1450,7 @@ pub(super) fn run_bash_readline_with_canonical_paste_eof(suffix: &[u8]) -> Strin
         "-i",
         "-c",
         &format!(
-            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
+            r#"{BASH_TTY_SETUP}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
         ),
     ]);
     run_pty_with_canonical_paste_eof(command, suffix)
@@ -1929,7 +1932,9 @@ pub(super) fn assert_batched_read_cases(
         bash_script.push_str(bash_setup);
         bash_script.push(';');
     }
-    bash_script.push_str(" stty status undef dsusp undef lnext undef 2>/dev/null || true;");
+    bash_script.push(' ');
+    bash_script.push_str(BASH_TTY_SETUP);
+    bash_script.push(';');
     if matches!(bash_capture, BatchedBashCapture::BeforeAccept) {
         bash_script.push_str(
             r#" bind -x '"\C-g": printf "BASH_READLINE_HEX:"; printf "%s" "$READLINE_LINE" | od -An -tx1 | tr -d " \n"; printf "\n"';"#,
@@ -2246,7 +2251,7 @@ pub(super) fn run_bash_quoted_tab_search(inputrc: &str, env: &[(&str, &str)]) ->
         "-i",
         "-c",
         &format!(
-            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
+            r#"{BASH_TTY_SETUP}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
         ),
     ]);
     for (name, value) in env {
@@ -3379,7 +3384,7 @@ pub(super) fn run_bash_readline_steps_with_inputrc(
         "-i",
         "-c",
         &format!(
-            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
+            r#"{BASH_TTY_SETUP}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
         ),
     ]);
     run_pty_steps_until(command, steps, "SUSHLINE_ACCEPTED:")
@@ -3429,12 +3434,15 @@ pub(super) fn run_bash_readline_with_prompt(
     for (name, value) in env {
         command.env(name, value);
     }
+    let bash_tty_script = format!(
+        r#"{BASH_TTY_SETUP}; printf '%s' "$PROBE_PRELUDE"; IFS= read -r -e -p "$PROBE_PROMPT" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
+    );
     command.args([
         "--noprofile",
         "--norc",
         "-i",
         "-c",
-        r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; printf '%s' "$PROBE_PRELUDE"; IFS= read -r -e -p "$PROBE_PROMPT" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#,
+        bash_tty_script.as_str(),
     ]);
     run_pty_with_size(command, keys, size)
 }

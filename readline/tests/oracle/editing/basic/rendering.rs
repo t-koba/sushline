@@ -166,7 +166,7 @@ fn bash_readline_and_sushline_blink_offscreen_matching_paren_with_horizontal_scr
         "-i",
         "-c",
         &format!(
-            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#,
+            r#"{BASH_TTY_SETUP}; IFS= read -r -e -p "{}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#,
             READY_PROMPT
         ),
     ]);

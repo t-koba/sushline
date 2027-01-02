@@ -115,8 +115,10 @@ fn export_completions_match_bash_records() {
         let histfile = root.path().join("history").to_string_lossy().into_owned();
         let inputrc = inputrc.to_string_lossy().into_owned();
         let mut command = CommandBuilder::new("bash");
-        let bash_script = "stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p \"$READLINE_PROMPT\" line; printf '%s%s\\n%s\\n' \"$BASH_ACCEPTED_MARKER\" \"$line\" \"$BASH_ACCEPTED_END\"";
-        command.args(["--noprofile", "--norc", "-i", "-c", bash_script]);
+        let bash_script = format!(
+            "{BASH_TTY_SETUP}; IFS= read -r -e -p \"$READLINE_PROMPT\" line; printf '%s%s\\n%s\\n' \"$BASH_ACCEPTED_MARKER\" \"$line\" \"$BASH_ACCEPTED_END\""
+        );
+        command.args(["--noprofile", "--norc", "-i", "-c", bash_script.as_str()]);
         command.env("HOME", &home);
         command.env("HISTFILE", &histfile);
         command.env("INPUTRC", &inputrc);
@@ -1655,7 +1657,9 @@ fn complete_filename_quotes_line_feed_filenames_like_bash_5_3() {
         .expect("write HOME LF fixture");
     let home_path = home.path().to_string_lossy().into_owned();
     let inputrc_path = cwd.path().join("inputrc");
-    let bash_script = r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; bind -x '"\C-g": printf "BASH_READLINE_HEX:"; printf "%s" "$READLINE_LINE" | od -An -tx1 | tr -d " \n"; printf "\n"'; IFS= read -r -e -p "SUSHLINE_READY>" line; :"#;
+    let bash_script = format!(
+        r#"{BASH_TTY_SETUP}; bind -x '"\C-g": printf "BASH_READLINE_HEX:"; printf "%s" "$READLINE_LINE" | od -An -tx1 | tr -d " \n"; printf "\n"'; IFS= read -r -e -p "SUSHLINE_READY>" line; :"#
+    );
 
     let run_bash = |keys: &[u8], inputrc: &str| {
         fs::write(&inputrc_path, inputrc).expect("write inputrc");
@@ -1663,7 +1667,7 @@ fn complete_filename_quotes_line_feed_filenames_like_bash_5_3() {
         command.env("INPUTRC", inputrc_path.to_string_lossy().as_ref());
         command.env("LC_ALL", "C");
         command.env("HOME", &home_path);
-        command.args(["--noprofile", "--norc", "-i", "-c", bash_script]);
+        command.args(["--noprofile", "--norc", "-i", "-c", bash_script.as_str()]);
         run_pty_in_dir_with_size_raw_until(
             command,
             keys,
@@ -3348,7 +3352,9 @@ fn complete_filename_preserves_control_bytes_in_unquoted_and_quoted_contexts_lik
             b"safe-ff\x0citem ".as_slice(),
         ),
     ];
-    let bash_script = r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; bind -x '"\C-g": printf "BASH_READLINE_HEX:"; printf "%s" "$READLINE_LINE" | od -An -tx1 | tr -d " \n"; printf "\n"'; IFS= read -r -e -p "SUSHLINE_READY>" line; :"#;
+    let bash_script = format!(
+        r#"{BASH_TTY_SETUP}; bind -x '"\C-g": printf "BASH_READLINE_HEX:"; printf "%s" "$READLINE_LINE" | od -An -tx1 | tr -d " \n"; printf "\n"'; IFS= read -r -e -p "SUSHLINE_READY>" line; :"#
+    );
 
     for (control_kind, basename, expected_unquoted) in fixtures {
         let dir = root.path().join(control_kind);
@@ -3381,7 +3387,7 @@ set page-completions off"#;
             let mut bash_command = CommandBuilder::new("bash");
             bash_command.env("INPUTRC", inputrc_path.to_string_lossy().as_ref());
             bash_command.env("LC_ALL", "C");
-            bash_command.args(["--noprofile", "--norc", "-i", "-c", bash_script]);
+            bash_command.args(["--noprofile", "--norc", "-i", "-c", bash_script.as_str()]);
             let bash = run_pty_in_dir_with_size_raw_until(
                 bash_command,
                 &bash_keys,

@@ -891,7 +891,7 @@ fn bash_and_sushline_pin_multiline_bracketed_paste_across_resize() {
         "-i",
         "-c",
         &format!(
-            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
+            r#"{BASH_TTY_SETUP}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
         ),
     ]);
     let mut sushline_command = sushline_harness_command();
@@ -956,7 +956,7 @@ fn bash_and_sushline_pin_bracketed_paste_across_resize_before_end_marker() {
         "-i",
         "-c",
         &format!(
-            r#"{markers}stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
+            r#"{markers}{BASH_TTY_SETUP}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
         ),
     ]);
     let mut sushline_command = CommandBuilder::new("bash");

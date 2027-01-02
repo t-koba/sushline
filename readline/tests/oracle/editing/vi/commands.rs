@@ -1466,7 +1466,7 @@ fn bash_and_sushline_exact_prefix_binding_uses_timeout_or_longer_sequence() {
         "-i",
         "-c",
         &format!(
-            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#,
+            r#"{BASH_TTY_SETUP}; IFS= read -r -e -p "{}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#,
             READY_PROMPT
         ),
     ]);
@@ -2653,7 +2653,9 @@ fn bash_and_sushline_bytewise_insertion_paint_differs_before_enter() {
     let inputrc = "\"\\C-xf\": forward-byte\n\"\\C-xb\": backward-byte\n";
     let inputrc_path = dir.path().join("inputrc");
     fs::write(&inputrc_path, inputrc).expect("write inputrc");
-    let script = r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "SUSHLINE_READY>" line; printf 'BASH_ACCEPTED_HEX:'; printf '%s' "$line" | od -An -v -tx1 | tr -d '[:space:]'; printf '\n'"#;
+    let script = format!(
+        r#"{BASH_TTY_SETUP}; IFS= read -r -e -p "SUSHLINE_READY>" line; printf 'BASH_ACCEPTED_HEX:'; printf '%s' "$line" | od -An -v -tx1 | tr -d '[:space:]'; printf '\n'"#
+    );
     let size = pty_size(24, 80);
     let steps: Vec<Vec<u8>> = vec![
         b"\xc3\xa4b".to_vec(),
@@ -2667,7 +2669,7 @@ fn bash_and_sushline_bytewise_insertion_paint_differs_before_enter() {
     bash_command.env("INPUTRC", inputrc_path.to_string_lossy().as_ref());
     bash_command.env("HOME", dir.path());
     bash_command.env("LC_ALL", "C.UTF-8");
-    bash_command.args(["--noprofile", "--norc", "-i", "-c", script]);
+    bash_command.args(["--noprofile", "--norc", "-i", "-c", script.as_str()]);
     let bash_frames = run_pty_checkpoints_raw(bash_command, READY_PROMPT, &steps, size);
 
     let mut sush_command = sushline_harness_command();

@@ -2637,7 +2637,7 @@ fn bash_and_sushline_end_search_on_escape_after_incomplete_utf8_prefix() {
         "-i",
         "-c",
         &format!(
-            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
+            r#"{BASH_TTY_SETUP}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
         ),
     ]);
     let mut sushline = sushline_harness_command();
@@ -2695,7 +2695,7 @@ fn bash_and_sushline_end_search_on_stale_prefix_escape_with_match() {
         "-i",
         "-c",
         &format!(
-            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; {history_commands}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
+            r#"{BASH_TTY_SETUP}; {history_commands}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
         ),
     ]);
     let mut sushline = sushline_harness_command();
@@ -3025,12 +3025,15 @@ fn bash_and_sushline_initial_prompt_after_unterminated_output() {
     for (name, value) in &env {
         bash_command.env(name, value);
     }
+    let bash_tty_script = format!(
+        r#"{BASH_TTY_SETUP}; printf '%s' "$PROBE_PRELUDE"; IFS= read -r -e -p "$PROBE_PROMPT" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
+    );
     bash_command.args([
         "--noprofile",
         "--norc",
         "-i",
         "-c",
-        r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; printf '%s' "$PROBE_PRELUDE"; IFS= read -r -e -p "$PROBE_PROMPT" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#,
+        bash_tty_script.as_str(),
     ]);
     let mut sush_command = sushline_harness_command();
     sush_command.env("SUSHLINE_INPUTRC", "");

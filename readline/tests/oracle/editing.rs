@@ -258,7 +258,7 @@ fn assert_character_motion_bytes(keys: &[u8], scalar_hex: &str) {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("inputrc");
     let bash_script = format!(
-        r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'BASH_ACCEPTED_HEX:%s\n' "$(printf '%s' "$line" | od -An -v -tx1 | tr -d ' \n')""#
+        r#"{BASH_TTY_SETUP}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'BASH_ACCEPTED_HEX:%s\n' "$(printf '%s' "$line" | od -An -v -tx1 | tr -d ' \n')""#
     );
     for locale in ["C", "C.UTF-8"] {
         if locale == "C.UTF-8" && !c_utf8_locale_available() {
@@ -407,9 +407,8 @@ fn run_bracketed_paste_checkpoints(paste: &[u8], include_hex: bool) -> (Vec<Stri
     } else {
         r#"printf 'SUSHLINE_ACCEPTED:%s\nSUSHLINE_DONE\n' "$line""#
     };
-    let script = format!(
-        r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "{READY_PROMPT}" line; {accepted_output}"#
-    );
+    let script =
+        format!(r#"{BASH_TTY_SETUP}; IFS= read -r -e -p "{READY_PROMPT}" line; {accepted_output}"#);
     bash.args(["--noprofile", "--norc", "-i", "-c", &script]);
     let mut sushline = CommandBuilder::new("sh");
     isolate_startup_inputrc(&mut sushline);

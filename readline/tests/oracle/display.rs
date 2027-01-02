@@ -120,12 +120,15 @@ fn bash_and_sushline_emit_newline_for_empty_prompt_empty_line() {
     std::fs::write(&inputrc, "").expect("write empty inputrc");
     let mut bash = CommandBuilder::new("bash");
     bash.env("INPUTRC", inputrc.to_string_lossy().as_ref());
+    let bash_tty_script = format!(
+        r#"{BASH_TTY_SETUP}; printf '%s' 'SUSHLINE_READY>'; IFS= read -r -e -p '' line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
+    );
     bash.args([
         "--noprofile",
         "--norc",
         "-i",
         "-c",
-        r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; printf '%s' 'SUSHLINE_READY>'; IFS= read -r -e -p '' line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#,
+        bash_tty_script.as_str(),
     ]);
     let bash =
         run_pty_with_size_until_output(bash, b"\r", size, b"\x1b[?2004h", "SUSHLINE_ACCEPTED:");
@@ -1174,12 +1177,15 @@ fn bash_and_sushline_match_wrapped_wide_prompt_cursor_at_nonzero_origin() {
     let size = pty_size(8, 8);
 
     let mut bash = CommandBuilder::new("bash");
+    let bash_tty_script = format!(
+        "{BASH_TTY_SETUP}; printf '%s' '1234567'; IFS= read -r -e -p \"$PROBE_PROMPT\" line; printf 'SUSHLINE_ACCEPTED:%s\\n' \"$line\""
+    );
     bash.args([
         "--noprofile",
         "--norc",
         "-i",
         "-c",
-        "stty status undef dsusp undef lnext undef 2>/dev/null || true; printf '%s' '1234567'; IFS= read -r -e -p \"$PROBE_PROMPT\" line; printf 'SUSHLINE_ACCEPTED:%s\\n' \"$line\"",
+        bash_tty_script.as_str(),
     ]);
     bash.env("PROBE_PROMPT", "界");
     bash.env("INPUTRC", inputrc_path.to_string_lossy().as_ref());
@@ -1765,12 +1771,15 @@ fn bash_and_sushline_keep_cursor_after_literal_tab_prompt_at_wrap() {
     for bash in [true, false] {
         let mut command = if bash {
             let mut command = CommandBuilder::new("bash");
+            let bash_tty_script = format!(
+                "{BASH_TTY_SETUP}; IFS= read -r -e -p \"$PROMPT\" line; printf 'SUSHLINE_ACCEPTED:%s\\n' \"$line\""
+            );
             command.args([
                 "--noprofile",
                 "--norc",
                 "-i",
                 "-c",
-                "stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p \"$PROMPT\" line; printf 'SUSHLINE_ACCEPTED:%s\\n' \"$line\"",
+                bash_tty_script.as_str(),
             ]);
             command
         } else {
@@ -1873,12 +1882,15 @@ fn bash_and_sushline_measure_geometry_after_external_sigstop_sigcont() {
         command.env("LC_ALL", "C");
         command.env_remove("COLUMNS");
         command.env_remove("LINES");
+        let bash_tty_script = format!(
+            "trap '' WINCH; {BASH_TTY_SETUP}; IFS= read -r -e -p 'P>' line; printf 'SUSHLINE_ACCEPTED:%s\n' \"$line\""
+        );
         command.args([
             "--noprofile",
             "--norc",
             "-i",
             "-c",
-            "trap '' WINCH; stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p 'P>' line; printf 'SUSHLINE_ACCEPTED:%s\n' \"$line\"",
+            bash_tty_script.as_str(),
         ]);
         command
     };

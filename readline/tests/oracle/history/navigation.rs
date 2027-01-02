@@ -627,7 +627,7 @@ fn run_reverse_isearch_display(
         "-i",
         "-c",
         &format!(
-            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; unset HISTTIMEFORMAT HISTCONTROL HISTIGNORE; history -c; {seed}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
+            r#"{BASH_TTY_SETUP}; unset HISTTIMEFORMAT HISTCONTROL HISTIGNORE; history -c; {seed}; IFS= read -r -e -p "{READY_PROMPT}" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
         ),
     ]);
     let bash = run_pty_steps_until_screen_rows(
@@ -879,7 +879,7 @@ fn assert_saved_history_projection_with_expectations(
         "-i",
         "-c",
         &format!(
-            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; unset HISTTIMEFORMAT HISTCONTROL HISTIGNORE; history -c; {seed}; IFS= read -r -e -p "{READY_PROMPT}" line && history -w "$SUSHLINE_HISTORY_OUT" && unset HISTFILE && printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
+            r#"{BASH_TTY_SETUP}; unset HISTTIMEFORMAT HISTCONTROL HISTIGNORE; history -c; {seed}; IFS= read -r -e -p "{READY_PROMPT}" line && history -w "$SUSHLINE_HISTORY_OUT" && unset HISTFILE && printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
         ),
     ]);
     let bash = run_pty_until(bash_command, keys, "SUSHLINE_ACCEPTED:");
@@ -1108,7 +1108,7 @@ fn assert_interrupted_history_projection(inputrc: &str) {
         "-i",
         "-c",
         &format!(
-            r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; unset HISTTIMEFORMAT HISTCONTROL HISTIGNORE; history -c; {seed_commands}; trap 'history -w "$SUSHLINE_HISTORY_OUT"; printf "SUSHLINE_INTERRUPTED\n"' INT; IFS= read -r -e -p "{READY_PROMPT}" line"#
+            r#"{BASH_TTY_SETUP}; unset HISTTIMEFORMAT HISTCONTROL HISTIGNORE; history -c; {seed_commands}; trap 'history -w "$SUSHLINE_HISTORY_OUT"; printf "SUSHLINE_INTERRUPTED\n"' INT; IFS= read -r -e -p "{READY_PROMPT}" line"#
         ),
     ]);
 

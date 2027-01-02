@@ -326,12 +326,15 @@ fn run_raw_filename_completion_pair(
     for (name, value) in env {
         bash_command.env(name, value);
     }
+    let bash_tty_script = format!(
+        r#"{BASH_TTY_SETUP}; IFS= read -r -e -p "SUSHLINE_READY>" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#
+    );
     bash_command.args([
         "--noprofile",
         "--norc",
         "-i",
         "-c",
-        r#"stty status undef dsusp undef lnext undef 2>/dev/null || true; IFS= read -r -e -p "SUSHLINE_READY>" line; printf 'SUSHLINE_ACCEPTED:%s\n' "$line""#,
+        bash_tty_script.as_str(),
     ]);
 
     let mut sushline_command = sushline_harness_command();

@@ -909,6 +909,26 @@ fn backward_index_substring_search_handles_before_boundaries_without_underflow()
 }
 
 #[test]
+fn index_substring_search_returns_none_for_empty_needle_without_moving_cursor() {
+    let mut h = History::new();
+    h.push("first");
+    h.push("middle");
+    h.push("last");
+    assert!(h.set_pos(1));
+
+    assert!(
+        h.search_containing_forward_index_bytes(b"", Some(0))
+            .is_none()
+    );
+    assert_eq!(h.where_history(), 1);
+    assert!(
+        h.search_containing_backward_index_bytes(b"", Some(2))
+            .is_none()
+    );
+    assert_eq!(h.where_history(), 1);
+}
+
+#[test]
 fn index_substring_search_follows_entry_mutations() {
     let mut h = History::new();
     h.push("first");

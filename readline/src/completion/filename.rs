@@ -38,6 +38,33 @@ pub(super) struct DirectoryCompletion {
     pub(super) append_slash: bool,
 }
 
+/// Per-row default-kind cache for a completion listing. Alternate stat paths
+/// bypass it, and only a prior directory-mark check populates it.
+#[derive(Default)]
+pub(super) struct FilenameStatCache(Option<(PathBuf, CompletionFileKind)>);
+
+impl FilenameStatCache {
+    fn get(&self, path: &Path) -> Option<CompletionFileKind> {
+        self.0
+            .as_ref()
+            .and_then(|(cached_path, kind)| (cached_path == path).then_some(*kind))
+    }
+
+    fn read_or_insert(&mut self, path: &Path) -> CompletionFileKind {
+        if let Some(kind) = self.get(path) {
+            return kind;
+        }
+        let kind = CompletionFileKind::read(path);
+        self.0 = Some((path.to_path_buf(), kind));
+        kind
+    }
+}
+
+pub(super) struct FilenameListingContext<'a> {
+    pub(super) mark_directories_override: Option<bool>,
+    pub(super) stat_cache: Option<&'a mut FilenameStatCache>,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum FilenameMetadata {
     Annotated(CompletionFileKind),
@@ -446,7 +473,8 @@ where
                             metadata.as_ref(),
                             hooks,
                             editor,
-                            |path| path.filter(|_| alias).map(CompletionFileKind::read),
+                            None,
+                            |path, _| path.filter(|_| alias).map(CompletionFileKind::read),
                         )
                     {
                         is_directory = kind.is_directory();
@@ -658,7 +686,11 @@ fn filename_stat_kind(
     metadata: Option<&FilenameMetadata>,
     hooks: &mut dyn Hooks,
     editor: &mut HookEditor,
-    default_kind: impl FnOnce(Option<&Path>) -> Option<CompletionFileKind>,
+    cache: Option<&mut FilenameStatCache>,
+    default_kind: impl FnOnce(
+        Option<&Path>,
+        Option<&mut FilenameStatCache>,
+    ) -> Option<CompletionFileKind>,
 ) -> Option<CompletionFileKind> {
     let (cached_kind, word) = match metadata {
         Some(FilenameMetadata::Annotated(kind)) => return Some(*kind),
@@ -676,7 +708,7 @@ fn filename_stat_kind(
     {
         return Some(CompletionFileKind::read(path_from_bytes(&alternate)?));
     }
-    cached_kind.or_else(|| default_kind(path.as_deref()))
+    cached_kind.or_else(|| default_kind(path.as_deref(), cache))
 }
 
 fn filename_kind(
@@ -685,10 +717,23 @@ fn filename_kind(
     metadata: Option<&FilenameMetadata>,
     hooks: &mut impl Hooks,
     editor: &mut HookEditor,
+    cache: Option<&mut FilenameStatCache>,
 ) -> Option<CompletionFileKind> {
-    filename_stat_kind(word, replacement, metadata, hooks, editor, |path| {
-        path.map(CompletionFileKind::read)
-    })
+    filename_stat_kind(
+        word,
+        replacement,
+        metadata,
+        hooks,
+        editor,
+        cache,
+        |path, cache| {
+            let path = path?;
+            Some(match cache {
+                Some(cache) => cache.read_or_insert(path),
+                None => CompletionFileKind::read(path),
+            })
+        },
+    )
 }
 
 pub(super) fn filename_directory_completion(
@@ -700,7 +745,7 @@ pub(super) fn filename_directory_completion(
     mark_directories_override: Option<bool>,
     editor: &mut HookEditor,
 ) -> Option<DirectoryCompletion> {
-    filename_kind(word, replacement, metadata, hooks, editor)?
+    filename_kind(word, replacement, metadata, hooks, editor, None)?
         .directory(opts, mark_directories_override)
 }
 
@@ -710,11 +755,18 @@ pub(super) fn filename_listing_marks_directory(
     opts: &FilenameOptions,
     metadata: Option<&FilenameMetadata>,
     hooks: &mut impl Hooks,
-    mark_directories_override: Option<bool>,
     editor: &mut HookEditor,
+    context: FilenameListingContext<'_>,
 ) -> bool {
-    filename_kind(word, replacement, metadata, hooks, editor)
-        .is_some_and(|kind| kind.listing_marks_directory(opts, mark_directories_override))
+    filename_kind(
+        word,
+        replacement,
+        metadata,
+        hooks,
+        editor,
+        context.stat_cache,
+    )
+    .is_some_and(|kind| kind.listing_marks_directory(opts, context.mark_directories_override))
 }
 
 pub(super) fn cached_filename_listing_marks_directory(
@@ -739,15 +791,41 @@ pub(crate) fn filename_visible_stats_marker(
     hooks: &mut impl Hooks,
     editor: &mut HookEditor,
 ) -> Option<char> {
-    filename_stat_kind(word, replacement, metadata, hooks, editor, |_| {
-        // Only the hook uses the typed directory. By default visible stats
-        // stat the replacement itself, ignoring any trailing slashes.
-        let end = replacement
-            .iter()
-            .rposition(|byte| *byte != b'/')
-            .map_or(0, |pos| pos + 1);
-        path_from_bytes(&expand_tilde_bytes(&replacement[..end])).map(CompletionFileKind::read)
-    })?
+    filename_visible_stats_marker_with_cache(word, replacement, metadata, hooks, editor, None)
+}
+
+pub(super) fn filename_visible_stats_marker_with_cache(
+    word: &[u8],
+    replacement: &[u8],
+    metadata: Option<&FilenameMetadata>,
+    hooks: &mut impl Hooks,
+    editor: &mut HookEditor,
+    cache: Option<&mut FilenameStatCache>,
+) -> Option<char> {
+    filename_stat_kind(
+        word,
+        replacement,
+        metadata,
+        hooks,
+        editor,
+        cache,
+        |_, cache| {
+            // Only the hook uses the typed directory. By default visible stats
+            // stat the replacement itself, ignoring any trailing slashes.
+            let end = replacement
+                .iter()
+                .rposition(|byte| *byte != b'/')
+                .map_or(0, |pos| pos + 1);
+            let expanded = expand_tilde_bytes(&replacement[..end]);
+            let path = path_from_bytes(&expanded)?;
+            Some(match cache {
+                Some(cache) => cache
+                    .get(path)
+                    .unwrap_or_else(|| CompletionFileKind::read(path)),
+                None => CompletionFileKind::read(path),
+            })
+        },
+    )?
     .visible_stats_marker()
 }
 
@@ -1087,6 +1165,62 @@ mod tests {
             assert_eq!(directory, is_directory);
             assert_eq!(response.options.nospace, is_directory);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stat_path_hook_overrides_cached_default_classification() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("stat-path fixture");
+        let file = dir.path().join("ordinary");
+        let executable = dir.path().join("alternate");
+        fs::write(&file, b"").expect("ordinary file");
+        fs::write(&executable, b"").expect("alternate executable");
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))
+            .expect("executable mode");
+        let replacement = os_bytes_owned(file.as_os_str()).expect("file path bytes");
+        let alternate = os_bytes_owned(executable.as_os_str()).expect("alternate path bytes");
+        let mut cache = FilenameStatCache::default();
+        let opts = test_options();
+        assert!(!crate::hooks::with_detached_hook_editor(|editor| {
+            filename_listing_marks_directory(
+                b"",
+                &replacement,
+                &opts,
+                None,
+                &mut (),
+                editor,
+                FilenameListingContext {
+                    mark_directories_override: None,
+                    stat_cache: Some(&mut cache),
+                },
+            )
+        }));
+
+        struct Alternate(Vec<u8>);
+        impl Hooks for Alternate {
+            fn rewrite_filename_stat_path(
+                &mut self,
+                _path: &[u8],
+                _editor: &mut crate::hooks::HookEditor<'_>,
+            ) -> Option<Vec<u8>> {
+                Some(self.0.clone())
+            }
+        }
+        assert_eq!(
+            crate::hooks::with_detached_hook_editor(|editor| {
+                filename_visible_stats_marker_with_cache(
+                    b"",
+                    &replacement,
+                    None,
+                    &mut Alternate(alternate),
+                    editor,
+                    Some(&mut cache),
+                )
+            }),
+            Some('*')
+        );
     }
 
     #[cfg(windows)]

@@ -62,7 +62,8 @@
   completion preserves path separators when quoting punctuation and brace names.
 - Completion handles long shared prefixes with less work, checks only
   matching `PATH` entries for executability, reuses file metadata during
-  filename coloring, and avoids extra filesystem calls when directory-entry
+  filename coloring, shares default classification between directory marking
+  and visible stats, and avoids extra filesystem calls when directory-entry
   types are available. Exported completions retain typed
   text when candidates have no common prefix. Hook-removed entries are skipped;
   NUL in a sort key selects byte order, labels keep trailing spaces, and

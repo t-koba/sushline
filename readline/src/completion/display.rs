@@ -328,9 +328,10 @@ fn ls_color_named_code_in(name: &str, colors: &str) -> Option<String> {
 // Editor-backed completion display and paging.
 
 use crate::completion::filename::{
-    FilenameMetadata, LsColorSpec, cached_filename_listing_marks_directory, filename_display_name,
+    FilenameListingContext, FilenameMetadata, FilenameStatCache, LsColorSpec,
+    cached_filename_listing_marks_directory, filename_display_name,
     filename_listing_marks_directory, filename_ls_color_code_from_spec,
-    filename_visible_stats_marker, ls_color_value_decode,
+    filename_visible_stats_marker_with_cache, ls_color_value_decode,
 };
 use crate::editor::{Editor, ReadlineError};
 use crate::state::EditorState;
@@ -725,6 +726,7 @@ where
             let label_end = item.len();
             let metadata = candidate.filename_metadata();
             let mark_directories_override = response.options.mark_directories;
+            let mut stat_cache = FilenameStatCache::default();
             let directory_marked = if let Some(options) = filename_options.as_ref() {
                 if item.contains("\x1b[")
                     || (!options.mark_directories && mark_directories_override != Some(true))
@@ -749,8 +751,11 @@ where
                                 options,
                                 metadata,
                                 hooks,
-                                mark_directories_override,
                                 editor,
+                                FilenameListingContext {
+                                    mark_directories_override,
+                                    stat_cache: visible_stats_flag.then_some(&mut stat_cache),
+                                },
                             )
                         })?;
                     if edited {
@@ -763,12 +768,13 @@ where
             };
             let visible_marker = if visible_stats_flag && response.options.filenames {
                 let (marker, edited) = self.completion_hook(state, hooks, |hooks, editor| {
-                    filename_visible_stats_marker(
+                    filename_visible_stats_marker_with_cache(
                         word,
                         candidate.replacement_bytes(),
                         metadata,
                         hooks,
                         editor,
+                        Some(&mut stat_cache),
                     )
                 })?;
                 if edited {

@@ -63,6 +63,30 @@ fn reverse_search_ctrl_c_byte_interrupts_instead_of_staying_in_search() {
 }
 
 #[test]
+fn sigint_interrupts_reverse_search_and_next_read_starts_clean() {
+    let mut history = History::new();
+    history.push("alpha one");
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Bytes(b"draft".to_vec()),
+        TerminalEvent::Bytes(b"\x12".to_vec()),
+        TerminalEvent::Bytes(b"alpha".to_vec()),
+        TerminalEvent::Signal(2),
+        TerminalEvent::Bytes(b"safe\r".to_vec()),
+    ]);
+    let mut line = Editor::new(isolated_config(), terminal, history);
+    line.set_sigint_policy(readline::SigintPolicy::Interrupted);
+
+    assert_eq!(
+        line.read_line(Prompt::new("> "), &mut ()).unwrap(),
+        ReadlineResult::Interrupted
+    );
+    assert_eq!(
+        line.read_line(Prompt::new("> "), &mut ()).unwrap(),
+        ReadlineResult::Line(b"safe".to_vec())
+    );
+}
+
+#[test]
 fn history_preserve_point_keeps_cursor_column_on_history_navigation() {
     let mut history = History::new();
     history.push("abcdef");

@@ -2,8 +2,7 @@
 //! insertion, menu/listing, options, and tested locale behavior. Bash 5.3 PTY
 //! evidence includes Bash-only observations and Bash/Sushline comparisons;
 //! claims are fixture-scoped as summarized in `COMPATIBILITY.md`. This is not
-//! GNU API/source proof or broad Bash builtin compatibility. Named shell-word
-//! movement, kill, and transpose cases also live in this module.
+//! GNU API/source proof or broad Bash builtin compatibility.
 
 use super::assert_bash_sushline_line;
 #[cfg(unix)]

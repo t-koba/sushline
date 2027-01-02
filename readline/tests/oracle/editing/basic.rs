@@ -9,4 +9,5 @@ mod key_dispatch;
 mod keyboard_macros;
 mod named_commands;
 mod rendering;
+mod shell_words;
 mod vi_history;

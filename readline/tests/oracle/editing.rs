@@ -1,14 +1,16 @@
 //! Editing compatibility cases for key dispatch, movement/insertion, signals,
 //! paste, numeric arguments, and keyboard macros. Bash 5.3 PTY comparisons are
 //! fixture-specific; `COMPATIBILITY.md` summarizes the baseline and evidence
-//! limits. Named shell-word movement, kill, and transpose cases live in
-//! `completion.rs`.
+//! limits.
 
 use super::host::require_oracle_host;
 use super::host_readline;
 use super::pty::*;
 use super::screen::Screen;
-use super::{assert_bash_sushline_divergent_line_and_bells, assert_bash_sushline_line_and_bells};
+use super::{
+    assert_bash_sushline_divergent_line_and_bells, assert_bash_sushline_line,
+    assert_bash_sushline_line_and_bells,
+};
 use std::fs;
 use std::time::Duration;
 

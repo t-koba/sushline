@@ -3,6 +3,7 @@ use std::borrow::Cow;
 use std::io::ErrorKind;
 
 fn filesystem_symlink_target_file_color_class(
+    path: &Path,
     metadata: &fs::Metadata,
 ) -> (&'static str, Option<u32>) {
     // Pinned GNU selects target set-ID classes before executable or regular
@@ -15,7 +16,7 @@ fn filesystem_symlink_target_file_color_class(
             "su"
         } else if mode & 0o2000 != 0 {
             "sg"
-        } else if filename_is_executable(metadata) {
+        } else if filesystem_file_is_executable(path, metadata) {
             "ex"
         } else {
             "fi"
@@ -25,7 +26,7 @@ fn filesystem_symlink_target_file_color_class(
     #[cfg(not(unix))]
     {
         (
-            if filename_is_executable(metadata) {
+            if filesystem_file_is_executable(path, metadata) {
                 "ex"
             } else {
                 "fi"
@@ -43,7 +44,7 @@ fn filesystem_symlink_target_color_class(path: &Path) -> Option<(&'static str, O
             Some((filesystem_directory_color_class(&metadata), None))
         }
         Ok(metadata) if metadata.is_file() => {
-            Some(filesystem_symlink_target_file_color_class(&metadata))
+            Some(filesystem_symlink_target_file_color_class(path, &metadata))
         }
         Ok(metadata) => CompletionFileKind::from_special_file_type(metadata.file_type())
             .color_class()
@@ -57,7 +58,7 @@ fn ls_colors_glob_match(pattern: &str, value: &str) -> bool {
     glob_match(pattern, value)
 }
 
-fn filesystem_file_color_class(metadata: &fs::Metadata) -> &'static str {
+fn filesystem_file_color_class(path: &Path, metadata: &fs::Metadata) -> &'static str {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -66,7 +67,7 @@ fn filesystem_file_color_class(metadata: &fs::Metadata) -> &'static str {
             "su"
         } else if mode & 0o2000 != 0 {
             "sg"
-        } else if metadata_is_executable(metadata) {
+        } else if filesystem_file_is_executable(path, metadata) {
             "ex"
         } else {
             "fi"
@@ -74,7 +75,7 @@ fn filesystem_file_color_class(metadata: &fs::Metadata) -> &'static str {
     }
     #[cfg(not(unix))]
     {
-        if metadata_is_executable(metadata) {
+        if filesystem_file_is_executable(path, metadata) {
             "ex"
         } else {
             "fi"
@@ -348,15 +349,15 @@ pub(in crate::completion) fn filename_ls_color_code_from_spec(
         _ => {
             let metadata = filesystem_metadata.as_ref()?;
             let file_type = metadata.file_type();
-            // Filesystem coloring keeps its own platform policy for executables.
-            // Unix filesystem directories use sticky/other-writable mode bits
-            // (tw/st/ow/di); other platforms and portable annotations stay di.
+            // Filesystem coloring shares the path-aware executable classifier
+            // with visible stats. Unix directories use sticky/other-writable
+            // mode bits (tw/st/ow/di); portable annotations stay di.
             if file_type.is_dir() {
                 filesystem_directory_color_class(metadata)
             } else if file_type.is_symlink() {
                 "ln"
             } else if file_type.is_file() {
-                filesystem_file_color_class(metadata)
+                filesystem_file_color_class(path?, metadata)
             } else {
                 CompletionFileKind::from_special_file_type(file_type).color_class()?
             }
@@ -596,10 +597,6 @@ pub(in crate::completion) fn filename_ls_color_code_from_spec(
         "so" => Some("01;35".to_string()),
         _ => None,
     })
-}
-
-fn filename_is_executable(metadata: &fs::Metadata) -> bool {
-    cfg!(unix) && metadata_is_executable(metadata)
 }
 
 fn ls_color_is_reset(value: &str) -> bool {

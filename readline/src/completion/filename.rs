@@ -921,6 +921,27 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn windows_paths_colored_stats_use_readline_executable_extensions() {
+        let root = tempfile::tempdir().expect("colored-stats fixture");
+        let spec = "fi=31:ex=32";
+        for (name, expected) in [
+            ("tool.EXE", "32"),
+            ("notes.txt", "31"),
+            ("script.ps1", "31"),
+        ] {
+            let path = root.path().join(name);
+            fs::write(&path, b"").expect("write colored-stats fixture");
+            let replacement = os_bytes_owned(path.as_os_str()).expect("path bytes");
+            assert_eq!(
+                filename_ls_color_code(b"", &replacement, None, spec).as_deref(),
+                Some(expected),
+                "{name}"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn windows_paths_visible_stats_mark_only_readline_executable_extensions() {
         let root = tempfile::tempdir().expect("visible-stats fixture");
         for (name, expected) in [

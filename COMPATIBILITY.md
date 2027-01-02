@@ -111,8 +111,10 @@ provide a custom backend. Hosts that print unterminated output can provide a one
 `Editor::set_initial_column`.
 
 `Prompt::new` recognizes Readline's invisible markers, not shell prompt expansion; `PromptEscapes::Shell`
-decodes shell-style escape pairs. Byte-based prompt APIs preserve invalid bytes on byte-capable terminals;
-lossy UTF-8 accessors are explicitly separate, and the Windows console substitutes U+FFFD for invalid bytes.
+decodes shell-style escape pairs and preserves three-digit octal output byte-for-byte. Adjacent octal bytes
+that form valid UTF-8 are measured as text; invalid bytes count individually. Byte-based prompt APIs preserve
+invalid bytes on byte-capable terminals; lossy UTF-8 accessors are explicitly separate, and the Windows
+console substitutes U+FFFD for invalid bytes.
 Bracketed paste is a byte-stream convention, not an authenticated clipboard boundary: the first matching
 `ESC[201~` ends the paste, so untrusted clipboard input needs filtering or confirmation from the terminal or
 host. Paste bytes bypass `convert-meta`, so only a literal end marker closes the paste.

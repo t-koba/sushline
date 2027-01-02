@@ -195,11 +195,34 @@ fn the_shell_spelling_reads_exactly_three_octal_digits() {
     assert_eq!(shell("A\\1B> ").visible(), "A\\1B> ");
     assert_eq!(shell("A\\12B> ").visible(), "A\\12B> ");
     assert_eq!(shell("A\\0B> ").visible(), "A\\0B> ");
-    // The shell writes one byte, 0xff. A UTF-8 prompt string cannot hold a lone byte
-    // above 0x7f, so the value is carried as the character with that code point.
-    assert_eq!(shell("A\\377B> ").visible(), "A\u{ff}B> ");
+    // Octal escapes preserve the shell's exact byte output, including bytes
+    // that do not form valid UTF-8.
+    let raw = shell("A\\377B> ");
+    assert_eq!(raw.visible_bytes(), b"A\xffB> ");
+    assert_eq!(raw.visible(), "A\u{fffd}B> ");
+    assert_eq!(raw.width(), 5);
     // A NUL byte cannot be in the shell's prompt.
     assert_eq!(shell("A\\000B> ").visible(), "AB> ");
+}
+
+#[test]
+fn shell_octal_bytes_keep_utf8_width_and_hidden_spans() {
+    let utf8 = shell("A\\303\\251B> ");
+    assert_eq!(utf8.visible_bytes(), b"A\xc3\xa9B> ");
+    assert_eq!(utf8.visible(), "AéB> ");
+    assert_eq!(utf8.width(), 5);
+
+    let mixed = shell("A\\377\\303\\251B> ");
+    assert_eq!(mixed.visible_bytes(), b"A\xff\xc3\xa9B> ");
+    assert_eq!(mixed.width(), 6);
+
+    let hidden = shell("\\[\\377\\]x");
+    assert_eq!(hidden.visible_bytes(), b"\xffx");
+    assert_eq!(hidden.width(), 1);
+
+    let bytes = Prompt::from_bytes_with_escapes(b"A\\377B> ".to_vec(), PromptEscapes::Shell);
+    assert_eq!(bytes.visible_bytes(), b"A\xffB> ");
+    assert_eq!(bytes.width(), 5);
 }
 
 #[test]

@@ -12,6 +12,8 @@
 
 - Inputrc files accept CRLF endings for bindings, settings, conditionals and
   includes instead of carrying the carriage return into their contents.
+- Shell-style prompt octal escapes preserve their exact output bytes; valid
+  UTF-8 sequences keep their grapheme width and invalid bytes count individually.
 - Undo restores the edit before deletions, kills, yanks, vi puts and counted
   replacements, even when the resulting text looks identical. Counted
   overwrite replacements undo as one command; counted Backspace inside the

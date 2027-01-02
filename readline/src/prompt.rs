@@ -21,8 +21,7 @@ pub enum PromptEscapes {
     /// escapes, the second removes the quoting its expansion removes. The
     /// escapes the first pass reads are `\\`, `\a`, `\e`, `\n` and `\r`, `\[`
     /// and `\]` mark a non-printing span, and `\NNN` with exactly three
-    /// octal digits is one byte, or the character with that code point when
-    /// the byte is above 0x7f. The second pass reads `\\`, `\"`, `\$` and
+    /// octal digits emits one byte. The second pass reads `\\`, `\"`, `\$` and
     /// `` \` ``. Every other backslash sequence is left as it was written.
     ///
     /// What a shell does with the result is its own work: the shell's prompt
@@ -31,10 +30,9 @@ pub enum PromptEscapes {
     /// is read here, so a prompt the shell would expand is drawn here as it
     /// was written, with the escapes read the way the shell reads them.
     ///
-    /// A byte above 0x7f has no single-byte spelling in a UTF-8 prompt, so
-    /// an octal escape above it is carried as the character with that code
-    /// point, and the prompt is drawn as UTF-8 rather than as the bytes the
-    /// shell writes.
+    /// Octal bytes are retained exactly. Adjacent bytes that form valid
+    /// UTF-8 are measured as text; invalid bytes remain raw and count one
+    /// cell each.
     Shell,
 }
 
@@ -414,7 +412,10 @@ fn decode_shell_bytes(bytes: &[u8]) -> Vec<(PromptUnit, bool)> {
                         0 => {}
                         0x01 => hidden = true,
                         0x02 => hidden = false,
-                        byte => decoded.push((PromptUnit::Char(char::from(byte)), hidden)),
+                        byte if byte < 0x80 => {
+                            decoded.push((PromptUnit::Char(char::from(byte)), hidden))
+                        }
+                        byte => decoded.push((PromptUnit::Raw(byte), hidden)),
                     }
                     idx += 4;
                 } else {
@@ -472,7 +473,36 @@ fn decode_shell_bytes(bytes: &[u8]) -> Vec<(PromptUnit, bool)> {
             }
         }
     }
-    quoted
+    decode_raw_runs(quoted)
+}
+
+fn decode_raw_runs(units: Vec<(PromptUnit, bool)>) -> Vec<(PromptUnit, bool)> {
+    let mut decoded = Vec::with_capacity(units.len());
+    let mut idx = 0;
+    while idx < units.len() {
+        let (unit, hidden) = units[idx];
+        if !matches!(unit, PromptUnit::Raw(_)) {
+            decoded.push((unit, hidden));
+            idx += 1;
+            continue;
+        }
+
+        let mut bytes = Vec::new();
+        while let Some((PromptUnit::Raw(byte), same_hidden)) = units.get(idx).copied() {
+            if same_hidden != hidden {
+                break;
+            }
+            bytes.push(byte);
+            idx += 1;
+        }
+        let mut byte_idx = 0;
+        while byte_idx < bytes.len() {
+            let (unit, len) = decode_one(&bytes, byte_idx);
+            decoded.push((unit, hidden));
+            byte_idx += len;
+        }
+    }
+    decoded
 }
 
 fn visible_bytes_and_width(units: &[(PromptUnit, bool)]) -> (Vec<u8>, usize) {

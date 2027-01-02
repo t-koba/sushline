@@ -171,6 +171,35 @@ fn bash_and_sushline_emit_newline_for_empty_prompt_empty_line() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn sushline_redraws_invisible_prompt_after_wrapped_history_recall() {
+    use super::screen::Screen;
+
+    let prompt = "SUSHLINE_READY>\x01\x1b[01;32m\x02green\x01\x1b[00m\x02 $ ";
+    let long_entry = "0123456789".repeat(10);
+    let history = format!("short\n{long_entry}");
+    let mut command = sushline_harness_command();
+    command.env("SUSHLINE_INPUTRC", "");
+    command.env("SUSHLINE_PROMPT", prompt);
+    command.env("SUSHLINE_HISTORY", history);
+    command.env("LC_ALL", "C");
+    let size = pty_size(12, 40);
+
+    // The first Up recalls a line that wraps across several rows; the second
+    // replaces it with a short line under a prompt with invisible SGR bytes.
+    let output = run_pty_with_size(command, b"\x1b[A\x1b[A\r", size);
+    assert!(output.contains("SUSHLINE_ACCEPTED:short"), "{output:?}");
+
+    let mut screen = Screen::new(12, 40);
+    screen.feed(output.as_bytes());
+    let rows = screen.rows_text();
+    assert!(
+        rows.iter().any(|row| row == "SUSHLINE_READY>green $ short"),
+        "the marked prompt and recalled line must remain intact: {rows:?}; {output:?}"
+    );
+}
+
 #[test]
 fn bash_readline_and_sushline_accept_same_edit_under_narrow_terminal() {
     let keys = b"abcdef ghijkl\x01X\r";

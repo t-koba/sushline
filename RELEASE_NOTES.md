@@ -41,8 +41,11 @@
   search queries, preserving the last match when an extension fails. Ctrl-V
   quotes Ctrl-C in searches and named commands without changing signal
   handling.
-- History navigation preserves drafts and live undo state. Prefix and
-  substring history-search commands keep recalled edits available while
+- In single-byte locales, replacing a multi-row history entry with a short one
+  redraws the full invisible-marker prompt instead of exposing prompt escape
+  bytes as GNU Readline 8.3-p6 can. History navigation preserves drafts and
+  live undo state. Prefix and substring history-search commands keep recalled
+  edits available while
   navigating, then restore an edit if another line is accepted or the read
   ends without acceptance; returning to and accepting the edited entry keeps
   it when `revert-all-at-newline` is off. Ordinary

@@ -87,7 +87,10 @@ then restore that entry if a different line is accepted or the read ends without
 accepting the edited entry keeps it when `revert-all-at-newline` is off. This avoids retaining an unaccepted
 intermediate edit in saved history, unlike GNU.
 Ordinary history navigation preserves edits when the setting is off. Incremental and prompted non-incremental search
-keep their separate entry-edit behavior.
+keep their separate entry-edit behavior. When a short history line replaces a multi-row line under a prompt with
+Readline invisible markers in a single-byte locale, Sushline clears and redraws the full prompt and line; this avoids
+a GNU Readline 8.3-p6 redisplay defect that can leave prompt escape-sequence bytes visible. The paired PTY regression
+is in `readline/tests/oracle/display.rs`.
 `HistoryBackend` is a synchronous, byte-oriented embedding contract; persistence remains the host's
 responsibility when using a custom backend.
 

@@ -202,6 +202,41 @@ fn search_matches_reference_after_mutations() {
 }
 
 #[test]
+fn forward_prefix_search_preserves_matches_after_entry_mutations() {
+    let mut history = History::new();
+    for line in ["current-prefix", "other", "PREFIX-one", "last"] {
+        history.push(line);
+    }
+
+    assert!(history.set_pos(0));
+    assert_eq!(
+        history.search_prefix_forward_bytes(b""),
+        Some(b"other".to_vec())
+    );
+    assert!(history.set_pos(0));
+    assert_eq!(
+        history.search_prefix_forward_bytes_with_case(b"prefix", true),
+        Some(b"PREFIX-one".to_vec())
+    );
+
+    assert!(history.set_line_bytes(2, b"changed".to_vec()));
+    assert!(history.set_pos(0));
+    assert_eq!(history.search_prefix_forward_bytes(b"prefix"), None);
+    assert!(history.set_line_bytes(2, b"pReFiX-updated".to_vec()));
+    assert!(history.set_pos(0));
+    assert_eq!(
+        history.search_prefix_forward_bytes_with_case(b"prefix", true),
+        Some(b"pReFiX-updated".to_vec())
+    );
+    assert!(history.remove(1).is_some());
+    assert!(history.set_pos(0));
+    assert_eq!(
+        history.search_prefix_forward_bytes_with_case(b"prefix", true),
+        Some(b"pReFiX-updated".to_vec())
+    );
+}
+
+#[test]
 fn byte_substring_matching_preserves_boundaries_and_case() {
     for ignore_case in [false, true] {
         assert_eq!(rfind_bytes_with_case(b"", b"", ignore_case), Some(0));

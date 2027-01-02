@@ -49,8 +49,8 @@
   changing an entry's bytes clears stale undo data; undo also stops before
   removing mismatched recalled text. Repeated `history-search-backward` skips
   unrelated drafts, and `Meta-.` skips missing arguments on later repeats.
-  Forward and reverse substring searches stay responsive across large history
-  lists. History files stream multiline reads, failed loads preserve existing
+  Forward and reverse history searches stay responsive across large lists.
+  History files stream multiline reads, failed loads preserve existing
   history, and reverting a joined range import no longer duplicates
   continuations.
   Locked append/truncate operations recheck their target; Unix appends honor

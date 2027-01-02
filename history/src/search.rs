@@ -59,13 +59,26 @@ impl History {
             return None;
         }
         let cursor = self.cursor?;
+        let start = cursor + 1;
+        let prefilter = prefix.len() > 1;
+        let prefix_mask = if prefilter {
+            byte_bigram_mask(prefix)
+        } else {
+            0
+        };
 
-        if let Some(offset) = self
+        let found = self
             .entries
-            .range(cursor + 1..)
-            .position(|entry| starts_with_bytes(&entry.line_bytes, prefix, ignore_case))
-        {
-            let found = cursor + 1 + offset;
+            .range(start..)
+            .enumerate()
+            .find_map(|(offset, entry)| {
+                let index = start + offset;
+                if prefilter && self.search_masks[index] & prefix_mask != prefix_mask {
+                    return None;
+                }
+                starts_with_bytes(&entry.line_bytes, prefix, ignore_case).then_some(index)
+            });
+        if let Some(found) = found {
             self.cursor = Some(found);
             return Some(self.entries[found].line_bytes.clone());
         }
@@ -75,7 +88,7 @@ impl History {
         // past the newest match restores `alp`); from an older entry it
         // preserves the current line (cross-case fixtures stay at the typed
         // prefix instead of reverting to a stale saved edit).
-        if cursor + 1 >= self.entries.len() {
+        if start >= self.entries.len() {
             self.cursor = None;
             return Some(self.current_edit.clone());
         }

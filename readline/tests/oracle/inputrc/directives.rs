@@ -32,8 +32,9 @@ $unknown-directive
 
 #[test]
 fn bash_readline_and_sushline_write_inputrc_diagnostics_to_standard_error() {
-    // Isolate diagnostic records from stderr's interactive redisplay, compare
-    // them verbatim, and verify the following binding still applies.
+    // Isolate diagnostics from stderr's interactive redisplay. GNU retains
+    // the CR in a CRLF value; Sushline normalizes it before parsing, so its
+    // valid setting produces no diagnostic. Verify the following binding.
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("inputrc");
     let bash_stderr = dir.path().join("bash-stderr");
@@ -81,7 +82,7 @@ fn bash_readline_and_sushline_write_inputrc_diagnostics_to_standard_error() {
         let sushline_stderr_bytes = fs::read(&sushline_stderr).expect("read Sushline stderr");
         let sushline_diagnostics = inputrc_diagnostic_bytes(&sushline_stderr_bytes, &path);
 
-        let expected_diagnostics = if line_ending == "\n" {
+        let expected_bash_diagnostics = if line_ending == "\n" {
             Vec::new()
         } else {
             vec![
@@ -92,11 +93,11 @@ fn bash_readline_and_sushline_write_inputrc_diagnostics_to_standard_error() {
                 .into_bytes(),
             ]
         };
-        assert_eq!(bash_diagnostics, expected_diagnostics, "Bash diagnostics");
         assert_eq!(
-            sushline_diagnostics, expected_diagnostics,
-            "Sushline diagnostics"
+            bash_diagnostics, expected_bash_diagnostics,
+            "Bash diagnostics"
         );
+        assert!(sushline_diagnostics.is_empty(), "Sushline diagnostics");
         assert_eq!(
             accepted_line(&bash_output).as_deref(),
             Some("Xabc"),

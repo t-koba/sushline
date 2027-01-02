@@ -539,10 +539,18 @@ jobs:
           # tokenize and argument answers; the Rust differential compares the
           # library APIs with those measured bytes at runtime. History word
           # handling only, not shell parsing or glob expansion.
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
           SUSHLINE_HISTORY_TOKENIZE_REPORT=/tmp/history_tokenize_primary.out \
             cargo test -p sushline-history --test history \
-            expansion::pinned_history_tokenize_and_arg_extract_match_measured_c_library \
-            -- --exact --nocapture
+            expansion::compatibility::pinned_history_tokenize_and_arg_extract_match_measured_c_library \
+            -- --exact --nocapture 2>&1 | tee "$log"
+          grep -Fq \
+            'test expansion::compatibility::pinned_history_tokenize_and_arg_extract_match_measured_c_library ... ok' \
+            "$log" || {
+              echo "required pinned History word-selection differential was not selected" >&2
+              exit 1
+            }
       - name: Validate inputrc include-path probe Python syntax
         run: |
           python3 - <<'PY'

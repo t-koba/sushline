@@ -115,12 +115,22 @@ impl History {
             return None;
         }
         let end = before.unwrap_or(self.entries.len()).min(self.entries.len());
+        let prefilter = needle.len() > 1;
+        let needle_mask = if prefilter {
+            byte_bigram_mask(needle)
+        } else {
+            0
+        };
         self.entries
             .range(..end)
             .enumerate()
             .rev()
-            .find(|(_, entry)| find_bytes(&entry.line_bytes, needle).is_some())
-            .map(|(idx, entry)| (idx, entry.line_bytes.clone()))
+            .find_map(|(index, entry)| {
+                if prefilter && self.search_masks[index] & needle_mask != needle_mask {
+                    return None;
+                }
+                find_bytes(&entry.line_bytes, needle).map(|_| (index, entry.line_bytes.clone()))
+            })
     }
 
     /// Search forward for a containing byte substring, exclusive of `after`.
@@ -138,11 +148,22 @@ impl History {
             .map(|idx| idx.saturating_add(1))
             .unwrap_or(0)
             .min(self.entries.len());
+        let prefilter = needle.len() > 1;
+        let needle_mask = if prefilter {
+            byte_bigram_mask(needle)
+        } else {
+            0
+        };
         self.entries
             .range(start..)
             .enumerate()
-            .find(|(_, entry)| find_bytes(&entry.line_bytes, needle).is_some())
-            .map(|(offset, entry)| (start + offset, entry.line_bytes.clone()))
+            .find_map(|(offset, entry)| {
+                let index = start + offset;
+                if prefilter && self.search_masks[index] & needle_mask != needle_mask {
+                    return None;
+                }
+                find_bytes(&entry.line_bytes, needle).map(|_| (index, entry.line_bytes.clone()))
+            })
     }
 
     /// Search history using the complete byte-slice needle.

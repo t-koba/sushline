@@ -878,6 +878,42 @@ fn forward_index_substring_search_handles_after_boundaries_without_overflow() {
 }
 
 #[test]
+fn index_substring_search_follows_entry_mutations() {
+    let mut h = History::new();
+    h.push("first");
+    h.push("rare needle");
+    h.push("last");
+
+    assert_eq!(
+        h.search_containing_forward_index_bytes(b"needle", None),
+        Some((1, b"rare needle".to_vec()))
+    );
+    assert_eq!(
+        h.search_containing_backward_index_bytes(b"needle", None),
+        Some((1, b"rare needle".to_vec()))
+    );
+    assert!(h.set_line_bytes(1, b"changed".to_vec()));
+    assert_eq!(
+        h.search_containing_forward_index_bytes(b"needle", None),
+        None
+    );
+    assert_eq!(
+        h.search_containing_backward_index_bytes(b"needle", None),
+        None
+    );
+    assert!(h.set_line_bytes(1, b"restored needle".to_vec()));
+    assert_eq!(
+        h.search_containing_forward_index_bytes(b"needle", Some(0)),
+        Some((1, b"restored needle".to_vec()))
+    );
+    assert!(h.remove(0).is_some());
+    assert_eq!(
+        h.search_containing_backward_index_bytes(b"needle", None),
+        Some((0, b"restored needle".to_vec()))
+    );
+}
+
+#[test]
 fn push_preserves_adjacent_duplicates() {
     let mut h = History::new();
     h.push("same");

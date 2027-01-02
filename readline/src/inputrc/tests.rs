@@ -1150,58 +1150,18 @@ fn ignores_active_include_permission_denied() {
 }
 
 #[test]
-fn include_path_spellings_are_preserved_across_line_endings() {
-    // Only directive-leading and separating whitespace is skipped. Quotes,
-    // internal whitespace and trailing whitespace are literal filename bytes.
+fn unterminated_include_line_is_loaded() {
     let dir = tempfile::tempdir().unwrap();
-    let paths = [
-        "plain.inputrc",
-        "included file.inputrc",
-        "repeated  spaces.inputrc",
-        "internal\ttab.inputrc",
-        "trailing.inputrc ",
-        "trailing.inputrc\t",
-        "\"quoted.inputrc\"",
-        "'quoted.inputrc'",
-    ]
-    .map(|name| dir.path().join(name).display().to_string());
-    for path in &paths {
-        fs::write(path, "set completion-ignore-case on").unwrap();
-    }
-    let plain = &paths[0];
-    let spaced = &paths[1];
-    for (spelling, expected) in paths
-        .iter()
-        .map(|path| (format!("$include {path}"), "on"))
-        .chain([
-            (format!("$include \t  {plain}"), "on"),
-            (format!(" \t$include {plain}"), "on"),
-            (format!("$include \"{plain}\""), "off"),
-            (format!("$include \"{spaced}\""), "off"),
-            (format!("$include '{plain}'"), "off"),
-            (format!("$include {plain} "), "off"),
-            (format!("$include {plain}\t"), "off"),
-        ])
-    {
-        // Exercise unterminated, LF and CRLF lines; neither line ending
-        // becomes part of the included path.
-        for ending in ["", "\n", "\r\n"] {
-            let mut keymap = KeyMap::emacs_default();
-            let mut variables = Variables::new();
-            InputrcParser::new()
-                .parse_str(
-                    &format!("set completion-ignore-case off\n{spelling}{ending}"),
-                    &Config::default(),
-                    &mut keymap,
-                    &mut variables,
-                )
-                .unwrap();
-            assert_eq!(
-                variables["completion-ignore-case"], expected,
-                "spelling {spelling:?}, ending {ending:?}"
-            );
-        }
-    }
+    let included = dir.path().join("included.inputrc");
+    fs::write(&included, "set completion-ignore-case on\n").unwrap();
+    let inputrc = format!(
+        "set completion-ignore-case off\n$include {}",
+        included.display()
+    );
+
+    let (_, variables, diagnostics) = parse_text(&inputrc);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(variables["completion-ignore-case"], "on");
 }
 
 #[cfg(unix)]

@@ -357,13 +357,24 @@ impl History {
         let start = self.cursor?;
         let current_matches =
             find_bytes_with_case(&self.entries[start].line_bytes, needle, ignore_case).is_some();
+        let first = start + usize::from(current_matches);
+        let prefilter = needle.len() > 1;
+        let needle_mask = if prefilter {
+            byte_bigram_mask(needle)
+        } else {
+            0
+        };
         let found = self
             .entries
-            .range(start + usize::from(current_matches)..)
-            .position(|entry| {
-                find_bytes_with_case(&entry.line_bytes, needle, ignore_case).is_some()
-            })
-            .map(|offset| start + usize::from(current_matches) + offset)?;
+            .range(first..)
+            .enumerate()
+            .find_map(|(offset, entry)| {
+                let index = first + offset;
+                if prefilter && self.search_masks[index] & needle_mask != needle_mask {
+                    return None;
+                }
+                find_bytes_with_case(&entry.line_bytes, needle, ignore_case).map(|_| index)
+            })?;
         self.cursor = Some(found);
         Some(self.entries[found].line_bytes.clone())
     }
@@ -384,7 +395,7 @@ impl History {
         current: Vec<u8>,
         ignore_case: bool,
     ) -> Option<Vec<u8>> {
-        self.search_backward_matching(current, None, |line| {
+        self.search_backward_matching(current, Some(needle), |line| {
             find_bytes_with_case(line, needle, ignore_case).is_some()
         })
     }

@@ -262,6 +262,81 @@ fn prefix_search_preserves_matches_after_entry_mutations() {
 }
 
 #[test]
+fn cursor_substring_search_preserves_matches_after_entry_mutations() {
+    let mut history = History::new();
+    for line in ["first", "other foo", "FOO-target", "last"] {
+        history.push(line);
+    }
+    let forward = |history: &mut History, pos, needle: &[u8], ignore_case| {
+        assert!(history.set_pos(pos));
+        history.search_containing_forward_from_cursor_bytes_with_case(
+            needle,
+            b"draft".to_vec(),
+            ignore_case,
+        )
+    };
+    let backward = |history: &mut History, pos, needle: &[u8], ignore_case| {
+        assert!(history.set_pos(pos));
+        history.search_containing_backward_from_cursor_bytes_with_case(
+            needle,
+            b"draft".to_vec(),
+            ignore_case,
+        )
+    };
+
+    assert_eq!(
+        forward(&mut history, 0, b"", false),
+        Some(b"other foo".to_vec())
+    );
+    assert_eq!(
+        backward(&mut history, 3, b"", false),
+        Some(b"FOO-target".to_vec())
+    );
+    assert_eq!(
+        forward(&mut history, 0, b"f", false),
+        Some(b"other foo".to_vec())
+    );
+    assert_eq!(
+        forward(&mut history, 0, b"foo", false),
+        Some(b"other foo".to_vec())
+    );
+    assert_eq!(
+        forward(&mut history, 1, b"FOO", true),
+        Some(b"FOO-target".to_vec())
+    );
+    assert_eq!(
+        backward(&mut history, 3, b"foo", true),
+        Some(b"FOO-target".to_vec())
+    );
+    assert_eq!(
+        backward(&mut history, 3, b"foo", false),
+        Some(b"other foo".to_vec())
+    );
+    assert_eq!(
+        backward(&mut history, 2, b"foo", true),
+        Some(b"other foo".to_vec())
+    );
+
+    assert!(history.set_line_bytes(2, b"changed".to_vec()));
+    assert_eq!(
+        forward(&mut history, 0, b"foo", true),
+        Some(b"other foo".to_vec())
+    );
+    assert!(history.set_line_bytes(1, b"changed".to_vec()));
+    assert_eq!(forward(&mut history, 0, b"foo", false), None);
+    assert!(history.set_line_bytes(2, b"mixed FOO target".to_vec()));
+    assert_eq!(
+        forward(&mut history, 0, b"foo", true),
+        Some(b"mixed FOO target".to_vec())
+    );
+    assert!(history.remove(1).is_some());
+    assert_eq!(
+        backward(&mut history, 2, b"foo", true),
+        Some(b"mixed FOO target".to_vec())
+    );
+}
+
+#[test]
 fn byte_substring_matching_preserves_boundaries_and_case() {
     for ignore_case in [false, true] {
         assert_eq!(rfind_bytes_with_case(b"", b"", ignore_case), Some(0));

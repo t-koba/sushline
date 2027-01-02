@@ -447,13 +447,25 @@ pub(super) fn run_sushline_harness_paused_with_inputrc(
     run_pty_paused_until(command, before, pause, after, "SUSHLINE_ACCEPTED:")
 }
 
-/// Runs the shell's own history expansion and returns the separated streams.
-fn bash_history_expand_output(expansion: &str, history: &[&str]) -> std::process::Output {
-    let history_commands = history
+fn bash_history_seed_commands(history: &[&str]) -> String {
+    history
         .iter()
         .map(|entry| format!("history -s {}", shell_single_quote(entry)))
         .collect::<Vec<_>>()
-        .join("; ");
+        .join("; ")
+}
+
+fn bash_history_seed_commands_or_noop(history: &[&str]) -> String {
+    if history.is_empty() {
+        ":".to_string()
+    } else {
+        bash_history_seed_commands(history)
+    }
+}
+
+/// Runs the shell's own history expansion and returns the separated streams.
+fn bash_history_expand_output(expansion: &str, history: &[&str]) -> std::process::Output {
+    let history_commands = bash_history_seed_commands(history);
     require_oracle_host();
     Command::new("bash")
         .args([
@@ -618,15 +630,7 @@ pub(super) fn run_bash_readline_inputrc_until_screen_row(
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("inputrc");
     fs::write(&path, inputrc).expect("write inputrc");
-    let history_commands = if history.is_empty() {
-        ":".to_string()
-    } else {
-        history
-            .iter()
-            .map(|entry| format!("history -s {}", shell_single_quote(entry)))
-            .collect::<Vec<_>>()
-            .join("; ")
-    };
+    let history_commands = bash_history_seed_commands_or_noop(history);
     let mut command = CommandBuilder::new("bash");
     command.env("INPUTRC", path.to_string_lossy().as_ref());
     command.args([
@@ -830,14 +834,7 @@ pub(super) fn run_bash_readline_with_inputrc_file_and_history_and_env(
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("inputrc");
     fs::write(&path, inputrc).expect("write inputrc");
-    let mut history_commands = history
-        .iter()
-        .map(|entry| format!("history -s {}", shell_single_quote(entry)))
-        .collect::<Vec<_>>()
-        .join("; ");
-    if history_commands.is_empty() {
-        history_commands = ":".to_string();
-    }
+    let history_commands = bash_history_seed_commands_or_noop(history);
     let mut command = CommandBuilder::new("bash");
     command.env("INPUTRC", path.to_string_lossy().as_ref());
     for (name, value) in env {
@@ -870,11 +867,7 @@ pub(super) fn run_bash_interactive_magic_space(
     let dir = tempfile::tempdir().expect("magic-space tempdir");
     let path = dir.path().join("inputrc");
     fs::write(&path, inputrc).expect("write magic-space inputrc");
-    let history_commands = history
-        .iter()
-        .map(|entry| format!("history -s {}", shell_single_quote(entry)))
-        .collect::<Vec<_>>()
-        .join("; ");
+    let history_commands = bash_history_seed_commands(history);
     let seed = format!("{history_commands}\r");
     let command_text = String::from_utf8_lossy(keys);
     let wrapped = format!("{command_text}\x01printf 'SUSHLINE_AC%s:%s\\n' CEPTED '\x05'\r");
@@ -915,14 +908,7 @@ pub(super) fn run_bash_readline_with_reloaded_inputrc_and_history(
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("inputrc");
     fs::write(&path, initial_inputrc).expect("write initial inputrc");
-    let mut history_commands = history
-        .iter()
-        .map(|entry| format!("history -s {}", shell_single_quote(entry)))
-        .collect::<Vec<_>>()
-        .join("; ");
-    if history_commands.is_empty() {
-        history_commands = ":".to_string();
-    }
+    let history_commands = bash_history_seed_commands_or_noop(history);
     let mut command = CommandBuilder::new("bash");
     command.env("INPUTRC", path.to_string_lossy().as_ref());
     command.args([
@@ -973,14 +959,7 @@ pub(super) fn run_bash_readline_two_reads_with_inputrc_file_and_history(
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("inputrc");
     fs::write(&path, inputrc).expect("write inputrc");
-    let mut history_commands = history
-        .iter()
-        .map(|entry| format!("history -s {}", shell_single_quote(entry)))
-        .collect::<Vec<_>>()
-        .join("; ");
-    if history_commands.is_empty() {
-        history_commands = ":".to_string();
-    }
+    let history_commands = bash_history_seed_commands_or_noop(history);
     let mut command = CommandBuilder::new("bash");
     command.env("INPUTRC", path.to_string_lossy().as_ref());
     command.args([
@@ -1041,14 +1020,7 @@ pub(super) fn run_bash_readline_with_size_and_env(
     env: &[(&str, &str)],
 ) -> String {
     let bind_command = shell_single_quote(bindings);
-    let mut history_commands = history
-        .iter()
-        .map(|entry| format!("history -s {}", shell_single_quote(entry)))
-        .collect::<Vec<_>>()
-        .join("; ");
-    if history_commands.is_empty() {
-        history_commands = ":".to_string();
-    }
+    let history_commands = bash_history_seed_commands_or_noop(history);
     let mut command = CommandBuilder::new("bash");
     for (name, value) in env {
         command.env(name, value);
@@ -2133,14 +2105,7 @@ pub(super) fn assert_batched_read_cases_seeded(
     history_seed: &[&str],
     cases: &[BatchedReadCase<'_>],
 ) {
-    let mut history_commands = history_seed
-        .iter()
-        .map(|entry| format!("history -s {}", shell_single_quote(entry)))
-        .collect::<Vec<_>>()
-        .join("; ");
-    if history_commands.is_empty() {
-        history_commands = ":".to_string();
-    }
+    let history_commands = bash_history_seed_commands_or_noop(history_seed);
     let history_env = history_seed.join("\n");
     let mut seeded_env = env.to_vec();
     seeded_env.push(("SUSHLINE_HISTORY", history_env.as_str()));

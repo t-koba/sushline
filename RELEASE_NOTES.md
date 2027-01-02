@@ -10,6 +10,8 @@
 
 ## Editing and input
 
+- Inputrc files accept CRLF endings for bindings, settings, conditionals and
+  includes instead of carrying the carriage return into their contents.
 - Undo restores the edit before deletions, kills, yanks, vi puts and counted
   replacements, even when the resulting text looks identical. Counted
   overwrite replacements undo as one command; counted Backspace inside the

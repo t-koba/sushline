@@ -23,21 +23,8 @@ const fn at(line: usize, message: &'static str) -> Diag {
     (Some(line), None, message, None)
 }
 
-const fn var(variable: &'static str, message: &'static str) -> Diag {
-    (None, Some(variable), message, None)
-}
-
 const fn full(line: usize, variable: &'static str, message: &'static str) -> Diag {
     (Some(line), Some(variable), message, None)
-}
-
-const fn flagged(
-    line: usize,
-    variable: &'static str,
-    message: &'static str,
-    directive: bool,
-) -> Diag {
-    (Some(line), Some(variable), message, Some(directive))
 }
 
 const fn directive(line: usize, message: &'static str) -> Diag {
@@ -847,245 +834,50 @@ fn non_utf8_binding_table() {
 }
 
 // ---------------------------------------------------------------------------
-// CRLF line endings
+// Line endings
 // ---------------------------------------------------------------------------
 
 #[test]
-fn crlf_bytes_table() {
+fn crlf_lines_parse_bindings_settings_and_conditions() {
+    let input = concat!(
+        "set completion-ignore-case on\r\n",
+        "set bell-style visible\r\n",
+        "$if completion-ignore-case = on\r\n",
+        "$if bell-style = visible\r\n",
+        "\"\\C-o\": \"CRLF\"\r\n",
+        "$else\r\n",
+        "\"\\C-o\": \"wrong-bell\"\r\n",
+        "$endif\r\n",
+        "$else\r\n",
+        "\"\\C-o\": \"wrong-case\"\r\n",
+        "$endif\r\n",
+    );
+    let (keymap, variables, reported) = parse_text(input);
+    assert!(reported.is_empty(), "{reported:?}");
+    assert_eq!(variables["completion-ignore-case"], "on");
+    assert_eq!(variables["bell-style"], "visible");
+    check_bindings(
+        "CRLF settings, conditions and binding",
+        &keymap,
+        &[(EMACS, &[0x0f], mac(b"CRLF"))],
+    );
+}
+
+#[test]
+fn byte_parser_normalizes_crlf_but_keeps_a_bare_cr() {
     for (input, binds) in [
+        (b"\"\\C-o\": backward-char\r\n".as_slice(), true),
+        (b"\"\\C-o\": backward-char\n".as_slice(), true),
         (b"\"\\C-o\": backward-char\r".as_slice(), false),
-        (b"\"\\C-o\": backward-char".as_slice(), true),
     ] {
-        let (keymap, _variables, _reported) = parse_bytes(input);
+        let (keymap, _variables, reported) = parse_bytes(input);
+        assert!(reported.is_empty(), "{input:?}: {reported:?}");
         let expected = binds.then_some(KeyBinding::Command(EditCommand::BackwardChar));
         assert_eq!(
             keymap.lookup(&KeyMapName::EmacsStandard, &[0x0f]),
             expected.as_ref(),
             "{input:?}",
         );
-    }
-}
-
-#[test]
-fn crlf_table() {
-    type Case = (
-        &'static str,
-        &'static str,
-        bool,
-        &'static [Diag],
-        &'static [(&'static str, &'static str)],
-        &'static [Bind],
-    );
-    const CASES: &[Case] = &[
-        (
-            "a CRLF boolean set value does not select the LF condition",
-            "set completion-ignore-case on\r\n$if completion-ignore-case = on\n\"\\C-o\": \"M\"\n$endif\n",
-            false,
-            &[],
-            &[("completion-ignore-case", "off")],
-            &[(EMACS, &[0x0f], named("operate-and-get-next"))],
-        ),
-        (
-            "an LF boolean set value selects the LF condition",
-            "set completion-ignore-case on\n$if completion-ignore-case = on\n\"\\C-o\": \"M\"\n$endif\n",
-            false,
-            &[],
-            &[("completion-ignore-case", "on")],
-            &[(EMACS, &[0x0f], mac(b"M"))],
-        ),
-        (
-            "a CRLF boolean set value does not select the LF condition: second variable",
-            "set show-all-if-ambiguous on\r\n$if show-all-if-ambiguous = on\n\"\\C-o\": \"M\"\n$endif\n",
-            false,
-            &[],
-            &[("show-all-if-ambiguous", "off")],
-            &[(EMACS, &[0x0f], named("operate-and-get-next"))],
-        ),
-        (
-            "an LF boolean set value selects the LF condition: second variable",
-            "set show-all-if-ambiguous on\n$if show-all-if-ambiguous = on\n\"\\C-o\": \"M\"\n$endif\n",
-            false,
-            &[],
-            &[("show-all-if-ambiguous", "on")],
-            &[(EMACS, &[0x0f], mac(b"M"))],
-        ),
-        (
-            "a CRLF binding is unbound unlike LF",
-            "\"\\C-o\": backward-char\r\n",
-            false,
-            &[],
-            &[],
-            &[(EMACS, &[0x0f], UNBOUND)],
-        ),
-        (
-            "an LF binding binds",
-            "\"\\C-o\": backward-char\n",
-            false,
-            &[],
-            &[],
-            &[(EMACS, &[0x0f], cmd(EditCommand::BackwardChar))],
-        ),
-        (
-            "a CRLF quoted macro includes the quote and CR",
-            "\"\\C-o\": \"TRUE\"\r\n",
-            false,
-            &[],
-            &[],
-            &[(EMACS, &[0x0f], mac(b"TRUE\"\r"))],
-        ),
-        (
-            "an LF quoted macro is clean",
-            "\"\\C-o\": \"TRUE\"\n",
-            false,
-            &[],
-            &[],
-            &[(EMACS, &[0x0f], mac(b"TRUE"))],
-        ),
-        (
-            "a final bare CR quoted macro includes the quote and CR",
-            "\"\\C-o\": \"TRUE\"\r",
-            false,
-            &[],
-            &[],
-            &[(EMACS, &[0x0f], mac(b"TRUE\"\r"))],
-        ),
-        (
-            "a lone CRLF $endif reports and parsing continues",
-            "$endif\r\n\"\\C-o\": backward-char\n",
-            false,
-            &[var("endif\r", "unknown parser directive")],
-            &[],
-            &[(EMACS, &[0x0f], cmd(EditCommand::BackwardChar))],
-        ),
-        (
-            "a nested CRLF $endif reports and parsing continues",
-            "$if version >= 8.0\n\"\\C-o\": beginning-of-line\n$endif\r\n\"\\C-o\": backward-char\n",
-            false,
-            &[var("endif\r", "unknown parser directive")],
-            &[],
-            &[(EMACS, &[0x0f], cmd(EditCommand::BackwardChar))],
-        ),
-        (
-            "a bare $endif reports and parsing continues",
-            "$endif\n\"\\C-o\": \"X\"\n",
-            false,
-            &[flagged(1, "", "$endif without matching $if", true)],
-            &[],
-            &[(EMACS, &[0x0f], mac(b"X"))],
-        ),
-        (
-            "a CRLF $endif reports twice and parsing continues",
-            "$endif\r\n\"\\C-o\": backward-char\n$endif\n\"\\C-t\": \"Z\"\n",
-            false,
-            &[
-                flagged(1, "endif\r", "unknown parser directive", false),
-                flagged(3, "", "$endif without matching $if", true),
-            ],
-            &[],
-            &[
-                (EMACS, &[0x0f], cmd(EditCommand::BackwardChar)),
-                (EMACS, &[0x14], mac(b"Z")),
-            ],
-        ),
-        (
-            "CRLF conditional directives: all LF",
-            "$if version >= 8.0\n\"\\C-o\": beginning-of-line\n$else\n\"\\C-o\": end-of-line\n$endif\n\"\\C-t\": \"Z\"\n",
-            false,
-            &[],
-            &[],
-            &[
-                (EMACS, &[0x0f], cmd(EditCommand::BeginningOfLine)),
-                (EMACS, &[0x14], mac(b"Z")),
-            ],
-        ),
-        (
-            "CRLF conditional directives: CR on $if",
-            "$if version >= 8.0\r\n\"\\C-o\": beginning-of-line\n$else\n\"\\C-o\": end-of-line\n$endif\n\"\\C-t\": \"Z\"\n",
-            false,
-            &[full(1, "", "trailing garbage on line: `\r'")],
-            &[],
-            &[
-                (EMACS, &[0x0f], cmd(EditCommand::EndOfLine)),
-                (EMACS, &[0x14], mac(b"Z")),
-            ],
-        ),
-        (
-            "CRLF conditional directives: CR on $else",
-            "$if version >= 8.0\n\"\\C-o\": beginning-of-line\n$else\r\n\"\\C-o\": end-of-line\n$endif\n\"\\C-t\": \"Z\"\n",
-            false,
-            &[full(3, "else\r", "unknown parser directive")],
-            &[],
-            &[
-                (EMACS, &[0x0f], cmd(EditCommand::EndOfLine)),
-                (EMACS, &[0x14], mac(b"Z")),
-            ],
-        ),
-        (
-            "CRLF conditional directives: CR on $endif",
-            "$if version >= 8.0\n\"\\C-o\": beginning-of-line\n$else\n\"\\C-o\": end-of-line\n$endif\r\n\"\\C-t\": \"Z\"\n",
-            false,
-            &[full(5, "endif\r", "unknown parser directive")],
-            &[],
-            &[
-                (EMACS, &[0x0f], cmd(EditCommand::BeginningOfLine)),
-                (EMACS, &[0x14], cmd(EditCommand::TransposeChars)),
-            ],
-        ),
-        (
-            "CRLF conditional directives: CR everywhere",
-            "$if version >= 8.0\r\n\"\\C-o\": beginning-of-line\n$else\r\n\"\\C-o\": end-of-line\n$endif\r\n\"\\C-t\": \"Z\"\n",
-            false,
-            &[
-                full(1, "", "trailing garbage on line: `\r'"),
-                full(3, "else\r", "unknown parser directive"),
-                full(5, "endif\r", "unknown parser directive"),
-            ],
-            &[],
-            &[
-                (EMACS, &[0x0f], named("operate-and-get-next")),
-                (EMACS, &[0x14], cmd(EditCommand::TransposeChars)),
-            ],
-        ),
-    ];
-
-    for (label, input, defaults, diagnostics, expected_variables, expected_bindings) in CASES {
-        let (keymap, variables, reported) = parse_text_with(input, &Config::default(), *defaults);
-        check_diagnostics(label, &reported, diagnostics);
-        for (name, value) in expected_variables.iter() {
-            assert_eq!(&variables[*name], value, "{label}: variable {name}");
-        }
-        check_bindings(label, &keymap, expected_bindings);
-    }
-}
-#[test]
-fn crlf_bell_style_table() {
-    type Case = (
-        &'static str,
-        &'static str,
-        &'static [(&'static str, &'static str)],
-        &'static [Bind],
-    );
-    const CASES: &[Case] = &[
-        (
-            "a CRLF bell-style enum does not select the LF condition",
-            "set bell-style visible\r\n$if bell-style = visible\n\"\\C-o\": \"M\"\n$endif\n",
-            &[("bell-style", "audible")],
-            &[(EMACS, &[0x0f], named("operate-and-get-next"))],
-        ),
-        (
-            "an LF bell-style enum selects the LF condition",
-            "set bell-style visible\n$if bell-style = visible\n\"\\C-o\": \"M\"\n$endif\n",
-            &[("bell-style", "visible")],
-            &[(EMACS, &[0x0f], mac(b"M"))],
-        ),
-    ];
-
-    for (label, input, expected_variables, expected_bindings) in CASES {
-        let (keymap, variables, _reported) = parse_text_with(input, &Config::default(), true);
-        for (name, value) in expected_variables.iter() {
-            assert_eq!(&variables[*name], value, "{label}: variable {name}");
-        }
-        check_bindings(label, &keymap, expected_bindings);
     }
 }
 
@@ -1358,7 +1150,7 @@ fn ignores_active_include_permission_denied() {
 }
 
 #[test]
-fn include_path_spellings_follow_the_measured_gnu_rule() {
+fn include_path_spellings_are_preserved_across_line_endings() {
     // Only directive-leading and separating whitespace is skipped. Quotes,
     // internal whitespace and trailing whitespace are literal filename bytes.
     let dir = tempfile::tempdir().unwrap();
@@ -1391,10 +1183,9 @@ fn include_path_spellings_follow_the_measured_gnu_rule() {
             (format!("$include {plain}\t"), "off"),
         ])
     {
-        // Exercise the final unterminated line and the LF ending. A CRLF
-        // ending leaves its CR in the filename; that measured rule has its
-        // own test below.
-        for ending in ["", "\n"] {
+        // Exercise unterminated, LF and CRLF lines; neither line ending
+        // becomes part of the included path.
+        for ending in ["", "\n", "\r\n"] {
             let mut keymap = KeyMap::emacs_default();
             let mut variables = Variables::new();
             InputrcParser::new()
@@ -1410,37 +1201,6 @@ fn include_path_spellings_follow_the_measured_gnu_rule() {
                 "spelling {spelling:?}, ending {ending:?}"
             );
         }
-    }
-}
-
-#[test]
-fn crlf_include_path_keeps_terminal_cr() {
-    // Measured on the pinned 8.3 host: the CR of a CRLF ending is the
-    // include filename's final byte, so only a CR-named file loads.
-    for (file_name, ending, expected) in [
-        ("included.inputrc\r", "\r\n", true),
-        ("included.inputrc", "\r\n", false),
-        ("included.inputrc", "\n", true),
-    ] {
-        let dir = tempfile::tempdir().unwrap();
-        let include = dir.path().join(file_name);
-        fs::write(&include, "set completion-ignore-case on").unwrap();
-        let base = dir.path().join("included.inputrc");
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::new();
-        InputrcParser::new()
-            .parse_str(
-                &format!("$include {}{ending}", base.display()),
-                &Config::default(),
-                &mut keymap,
-                &mut variables,
-            )
-            .unwrap();
-        assert_eq!(
-            variables.is_on("completion-ignore-case"),
-            expected,
-            "file {file_name:?}, ending {ending:?}"
-        );
     }
 }
 
@@ -2719,26 +2479,15 @@ fn if_general_term_forms_never_match_like_gnu() {
 }
 
 #[test]
-fn if_cr_is_ordinary_and_version_cr_reports_trailing_garbage() {
+fn condition_evaluation_keeps_bare_cr_as_input() {
     let config = Config::default();
     let keymap = KeyMap::emacs_default();
     let variables = Variables::default_for_config(&config);
-    // A trailing CR is ordinary input for most conditions but trailing
-    // garbage for `$if version`.
-    for (condition, term, message) in [
-        (
-            "completion-ignore-case = off\r",
-            Some("xterm-256-color"),
-            None,
-        ),
-        ("term=xterm\r", Some("xterm-256-color"), None),
-        ("mode=emacs\r", Some("xterm-256-color"), None),
-        ("sushline\r", Some("xterm-256-color"), None),
-        (
-            "version > 8.0\r",
-            None,
-            Some("trailing garbage on line: `\r'"),
-        ),
+    for condition in [
+        "completion-ignore-case = off\r",
+        "term=xterm\r",
+        "mode=emacs\r",
+        "sushline\r",
     ] {
         assert!(
             !eval_condition(
@@ -2748,28 +2497,26 @@ fn if_cr_is_ordinary_and_version_cr_reports_trailing_garbage() {
                 &variables,
                 &KeyMapName::EmacsStandard,
                 "8.3",
-                term,
+                Some("xterm-256-color"),
             ),
             "{condition:?}"
         );
-        let inputrc = format!("$if {condition}\nset show-all-if-ambiguous on\n$endif\n");
-        let mut keymap = KeyMap::emacs_default();
-        let mut variables = Variables::default_for_config(&config);
-        variables.insert("completion-ignore-case".into(), "off".into());
-        let reported = InputrcParser::new()
-            .parse_str(&inputrc, &config, &mut keymap, &mut variables)
-            .unwrap();
-        match message {
-            None => assert!(reported.is_empty(), "{condition:?}: {reported:?}"),
-            Some(expected) => {
-                assert_eq!(reported.len(), 1, "{reported:?}");
-                assert_eq!(reported[0].variable, "");
-                assert_eq!(reported[0].message, expected);
-                assert!(reported[0].directive_message);
-            }
-        }
     }
+    assert_eq!(
+        eval_condition_detailed(
+            "version > 8.0\r",
+            &config,
+            &keymap,
+            &variables,
+            &KeyMapName::EmacsStandard,
+            "8.3",
+            None,
+        )
+        .unwrap_err(),
+        "trailing garbage on line: `\r'",
+    );
 }
+
 #[test]
 fn does_not_strip_non_utf8_comments_from_set_directives() {
     let mut bytes = b"set bell-style none # comment ".to_vec();

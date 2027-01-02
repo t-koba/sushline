@@ -33,8 +33,9 @@ The [embedding API map](#embedding-api-map) connects GNU application needs to Ru
 Emacs and vi keymaps provide common motion, editing, kill/yank, undo, numeric-argument, and keyboard-macro
 operations; vi mode also supports operators, counts, and change replay. Per-editor inputrc and `BindApi`
 configure bindings and variables, with conditionals, includes, reloads, and diagnostics for rejected settings.
-`force-meta-prefix` makes `\M-` bindings use ESC independently of `convert-meta`. Inputrc is parsed as bytes;
-the oracle covers selected syntax and value cases, not general CRLF behavior. See
+`force-meta-prefix` makes `\M-` bindings use ESC independently of `convert-meta`. Inputrc is parsed as bytes
+and treats LF and CRLF as line endings; unlike pinned GNU Readline 8.3-p6, CRLF does not become part of
+bindings, values, conditionals or include paths. A bare CR is not a line separator. See
 [editing](readline/tests/oracle/editing.rs), [inputrc](readline/tests/oracle/inputrc.rs), and
 [binding tests](readline/tests/bind.rs).
 

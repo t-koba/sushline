@@ -12,28 +12,28 @@ fn bash_bind_x_rebinds_the_active_read_keymap() {
 }
 
 #[test]
-fn bash_readline_and_sushline_match_crlf_backward_char_and_lf_control() {
+fn sushline_normalizes_crlf_backward_char_binding() {
     assert_eq!(
         super::host_readline::host_readline_identity()
             .expect("Readline identity")
             .release,
         super::host_readline::MEASURED_RELEASE
     );
-    for (inputrc, expected) in [
-        ("\"\\C-o\": backward-char\r\n", "abcX"),
-        ("\"\\C-o\": backward-char\n", "abXc"),
+    for (inputrc, gnu_expected, sushline_expected) in [
+        ("\"\\C-o\": backward-char\r\n", "abcX", "abXc"),
+        ("\"\\C-o\": backward-char\n", "abXc", "abXc"),
     ] {
         let keys = b"abc\x0fX\r";
         let bash = run_bash_readline_with_inputrc_file(keys, inputrc);
         let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
         assert_eq!(
             accepted_line(&bash).as_deref(),
-            Some(expected),
+            Some(gnu_expected),
             "{inputrc:?}: {bash}"
         );
         assert_eq!(
             accepted_line(&sushline).as_deref(),
-            Some(expected),
+            Some(sushline_expected),
             "{inputrc:?}: {sushline}"
         );
     }
@@ -68,33 +68,41 @@ fn bash_readline_and_sushline_match_unterminated_final_bare_cr_binding() {
 }
 
 #[test]
-fn bash_readline_and_sushline_match_crlf_quoted_macro_and_lf_control() {
-    // Only these exact bytes were measured on Bash 5.3 / Readline 8.3.
-    // CRLF macro is TRUE quote plus CR, so Ctrl-O alone accepts; LF macro needs Enter.
+fn sushline_normalizes_crlf_quoted_macro() {
+    // Pinned GNU keeps the CR after the quoted macro, while Sushline treats
+    // it as a line ending. LF behavior agrees.
     assert_eq!(
         super::host_readline::host_readline_identity()
             .expect("Readline identity")
             .release,
         super::host_readline::MEASURED_RELEASE
     );
-    for (inputrc, keys, expected) in [
+    for (inputrc, bash_keys, sushline_keys, gnu_expected, sushline_expected) in [
         (
             "\"\\C-o\": \"TRUE\"\r\n",
             b"abc\x0f".as_slice(),
+            b"abc\x0f\r".as_slice(),
             "abcTRUE\"",
+            "abcTRUE",
         ),
-        ("\"\\C-o\": \"TRUE\"\n", b"abc\x0f\r".as_slice(), "abcTRUE"),
+        (
+            "\"\\C-o\": \"TRUE\"\n",
+            b"abc\x0f\r".as_slice(),
+            b"abc\x0f\r".as_slice(),
+            "abcTRUE",
+            "abcTRUE",
+        ),
     ] {
-        let bash = run_bash_readline_with_inputrc_file(keys, inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
+        let bash = run_bash_readline_with_inputrc_file(bash_keys, inputrc);
+        let sushline = run_sushline_harness_with_inputrc(sushline_keys, inputrc);
         assert_eq!(
             accepted_line(&bash).as_deref(),
-            Some(expected),
+            Some(gnu_expected),
             "{inputrc:?}: {bash}"
         );
         assert_eq!(
             accepted_line(&sushline).as_deref(),
-            Some(expected),
+            Some(sushline_expected),
             "{inputrc:?}: {sushline}"
         );
     }

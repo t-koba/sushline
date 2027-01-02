@@ -28,7 +28,7 @@ FIELDS = {
     "fixture": "inputrc-crlf-set-value-lf-control",
     "readline_release": "8.3",
     "crlf_gnu": "not-selected",
-    "crlf_sushline": "not-selected",
+    "crlf_sushline": "selected",
     "lf_control_gnu": "selected",
     "lf_control_sushline": "selected",
     "success": "passed",
@@ -50,6 +50,7 @@ def self_test():
         EXPECTED[:-1],
         EXPECTED.replace(b"readline_release=8.3", b"readline_release=8.2"),
         EXPECTED.replace(b"crlf_gnu=not-selected", b"crlf_gnu=selected"),
+        EXPECTED.replace(b"crlf_sushline=selected", b"crlf_sushline=not-selected"),
         EXPECTED.replace(b"success=passed\n", b""),
         EXPECTED + b"success=passed\n",
         EXPECTED + b"path=/private/fixture\nstderr=unexpected\n",
@@ -85,7 +86,7 @@ def run():
             [
                 "cargo", "test", "--locked", "-p", "sushline-readline", "--test", "oracle",
                 "oracle_root::inputrc::variables::"
-                "bash_readline_and_sushline_match_crlf_set_value_and_lf_control",
+                "bash_readline_preserves_crlf_set_bug_while_sushline_normalizes_it",
                 "--", "--exact",
             ],
             env=env, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

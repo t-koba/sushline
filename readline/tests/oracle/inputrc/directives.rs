@@ -283,8 +283,7 @@ fn bash_readline_and_sushline_match_inputrc_include_path_rules() {
 }
 
 #[test]
-fn bash_readline_and_sushline_keep_crlf_include_path_cr() {
-    // Only these exact bytes were measured on Bash 5.3 / Readline 8.3.
+fn sushline_normalizes_crlf_include_paths() {
     assert_eq!(
         super::host_readline::host_readline_identity()
             .expect("Readline identity")
@@ -293,54 +292,25 @@ fn bash_readline_and_sushline_keep_crlf_include_path_cr() {
     );
     let dir = tempfile::tempdir().expect("tempdir");
     let base = dir.path().join("included.inputrc");
-    fs::write(
-        dir.path().join("included.inputrc\r"),
-        "\"\\C-o\": \"CHILD\"\n",
-    )
-    .expect("write CR-named include");
+    fs::write(&base, "\"\\C-o\": \"PLAIN\"\n").expect("write plain include");
+    fs::write(dir.path().join("included.inputrc\r"), "\"\\C-o\": \"CR\"\n")
+        .expect("write CR-named include");
     let keys = b"abc\x0f\r";
-    for (ending, expected) in [("\r\n", "abcCHILD"), ("\n", "abc")] {
+    for (ending, gnu_expected, sushline_expected) in [
+        ("\r\n", "abcCR", "abcPLAIN"),
+        ("\n", "abcPLAIN", "abcPLAIN"),
+    ] {
         let inputrc = format!("$include {}{ending}", base.display());
         let bash = run_bash_readline_with_inputrc_file(keys, &inputrc);
         let sushline = run_sushline_harness_with_inputrc(keys, &inputrc);
         assert_eq!(
             accepted_line(&bash).as_deref(),
-            Some(expected),
+            Some(gnu_expected),
             "ending {ending:?}: {bash}"
         );
         assert_eq!(
             accepted_line(&sushline).as_deref(),
-            Some(expected),
-            "ending {ending:?}: {sushline}"
-        );
-    }
-}
-
-#[test]
-fn bash_readline_and_sushline_skip_crlf_include_plain_filename() {
-    // Only these exact bytes were measured on Bash 5.3 / Readline 8.3.
-    assert_eq!(
-        super::host_readline::host_readline_identity()
-            .expect("Readline identity")
-            .release,
-        super::host_readline::MEASURED_RELEASE
-    );
-    let dir = tempfile::tempdir().expect("tempdir");
-    let base = dir.path().join("included.inputrc");
-    fs::write(&base, "\"\\C-o\": \"CHILD\"\n").expect("write include");
-    let keys = b"abc\x0f\r";
-    for (ending, expected) in [("\r\n", "abc"), ("\n", "abcCHILD")] {
-        let inputrc = format!("$include {}{ending}", base.display());
-        let bash = run_bash_readline_with_inputrc_file(keys, &inputrc);
-        let sushline = run_sushline_harness_with_inputrc(keys, &inputrc);
-        assert_eq!(
-            accepted_line(&bash).as_deref(),
-            Some(expected),
-            "ending {ending:?}: {bash}"
-        );
-        assert_eq!(
-            accepted_line(&sushline).as_deref(),
-            Some(expected),
+            Some(sushline_expected),
             "ending {ending:?}: {sushline}"
         );
     }
@@ -566,137 +536,45 @@ fn bash_readline_and_sushline_match_legacy_term_condition_matrix() {
 }
 
 #[test]
-fn bash_readline_and_sushline_match_crlf_conditional_directive_placements() {
+fn sushline_normalizes_crlf_conditional_directives() {
     assert_eq!(
         super::host_readline::host_readline_identity()
             .expect("Readline identity")
             .release,
         super::host_readline::MEASURED_RELEASE
     );
-    // Only the five line-ending placements below were measured with this
-    // conditional shape; this is not a general CRLF inputrc rule.
-    for (case, if_end, else_end, endif_end, diagnostics, ctrl_o_line, ctrl_t_line) in [
-        ("all-lf", "\n", "\n", "\n", &[] as &[&str], "Xabc", "abcZX"),
-        (
-            "if-cr",
-            "\r\n",
-            "\n",
-            "\n",
-            &["trailing garbage on line"],
-            "abcX",
-            "abcZX",
-        ),
-        (
-            "else-cr",
-            "\n",
-            "\r\n",
-            "\n",
-            &["line 3: else\r: unknown parser directive"],
-            "abcX",
-            "abcZX",
-        ),
-        (
-            "endif-cr",
-            "\n",
-            "\n",
-            "\r\n",
-            &["line 5: endif\r: unknown parser directive"],
-            "Xabc",
-            "acbX",
-        ),
-        (
-            "all-cr",
-            "\r\n",
-            "\r\n",
-            "\r\n",
-            &[
-                "trailing garbage on line",
-                "line 3: else\r: unknown parser directive",
-                "line 5: endif\r: unknown parser directive",
-            ],
-            "abc",
-            "acbX",
-        ),
-    ] {
-        let inputrc = format!(
-            "$if version >= 8.0{if_end}\"\\C-o\": beginning-of-line\n$else{else_end}\"\\C-o\": end-of-line\n$endif{endif_end}\"\\C-t\": \"Z\"\n"
-        );
-        let garbage_count = diagnostics
-            .iter()
-            .filter(|text| text.contains("trailing garbage on line"))
-            .count();
-        let unknown_count = diagnostics
-            .iter()
-            .filter(|text| text.contains("unknown parser directive"))
-            .count();
-        for (keys, expected) in [
-            (b"abc\x0fX\r".as_slice(), ctrl_o_line),
-            (b"abc\x14X\r".as_slice(), ctrl_t_line),
-        ] {
-            let bash = run_bash_readline_with_inputrc_file(keys, &inputrc);
-            let sushline = run_sushline_harness_with_inputrc(keys, &inputrc);
-            assert_eq!(
-                accepted_line(&bash).as_deref(),
-                Some(expected),
-                "{case} bash: {bash}"
-            );
-            assert_eq!(
-                accepted_line(&sushline).as_deref(),
-                Some(expected),
-                "{case} sushline: {sushline}"
-            );
-            for output in [&bash, &sushline] {
-                for text in diagnostics {
-                    assert!(output.contains(text), "{case}: {output}");
-                }
-                assert_eq!(
-                    output.matches("trailing garbage on line").count(),
-                    garbage_count,
-                    "{case}: {output}"
-                );
-                assert_eq!(
-                    output.matches("unknown parser directive").count(),
-                    unknown_count,
-                    "{case}: {output}"
-                );
-            }
-        }
-    }
-}
-
-#[test]
-fn bash_readline_and_sushline_continue_after_unknown_endif_cr() {
-    assert_eq!(
-        super::host_readline::host_readline_identity()
-            .expect("Readline identity")
-            .release,
-        super::host_readline::MEASURED_RELEASE
+    let inputrc = concat!(
+        "$if version >= 8.0\r\n",
+        "\"\\C-o\": beginning-of-line\r\n",
+        "$else\r\n",
+        "\"\\C-o\": end-of-line\r\n",
+        "$endif\r\n",
+        "\"\\C-t\": \"Z\"\r\n",
     );
-    // Only the two shapes below were measured on Bash 5.3 / Readline 8.3.
-    for (inputrc, line) in [
-        ("$endif\r\n\"\\C-o\": backward-char\n", 1),
-        (
-            "$if version >= 8.0\n\"\\C-o\": beginning-of-line\n$endif\r\n\"\\C-o\": backward-char\n",
-            3,
-        ),
+    for (keys, gnu_expected, sushline_expected) in [
+        (b"abc\x0fX\r".as_slice(), "abc", "Xabc"),
+        (b"abc\x14X\r".as_slice(), "acbX", "abcZX"),
     ] {
-        let keys = b"abc\x0fX\r";
         let bash = run_bash_readline_with_inputrc_file(keys, inputrc);
         let sushline = run_sushline_harness_with_inputrc(keys, inputrc);
-        let diagnostic = format!("line {line}: endif\r: unknown parser directive");
-        for output in [&bash, &sushline] {
-            assert!(output.contains(&diagnostic), "{inputrc:?}: {output}");
-            assert_eq!(
-                output.matches("unknown parser directive").count(),
-                1,
-                "{inputrc:?}: {output}"
-            );
-            assert_eq!(
-                accepted_line(output).as_deref(),
-                Some("abXc"),
-                "{inputrc:?}: {output}"
-            );
-        }
+        assert_eq!(
+            accepted_line(&bash).as_deref(),
+            Some(gnu_expected),
+            "GNU: {bash}"
+        );
+        assert_eq!(
+            accepted_line(&sushline).as_deref(),
+            Some(sushline_expected),
+            "Sushline: {sushline}"
+        );
+        assert!(bash.contains("trailing garbage on line"), "{bash}");
+        assert_eq!(
+            bash.matches("unknown parser directive").count(),
+            2,
+            "{bash}"
+        );
+        assert!(!sushline.contains("trailing garbage on line"), "{sushline}");
+        assert!(!sushline.contains("unknown parser directive"), "{sushline}");
     }
 }
 
@@ -802,9 +680,9 @@ fn bash_readline_and_sushline_recover_from_open_inputrc_conditional_at_eof() {
             "abcX",
         ),
         (
-            "$if mode=emacs\n\"\\C-o\": backward-char\r\n$endif\n",
+            "$if mode=emacs\n\"\\C-o\": backward-char\n$endif\n",
             &b"abc\x0fX\r"[..],
-            "abcX",
+            "abXc",
         ),
         (
             "$if mode=emacs\n\"\\C-o\": \"X\"\n",

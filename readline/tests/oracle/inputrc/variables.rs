@@ -113,11 +113,11 @@ fn bash_readline_and_sushline_report_the_same_set_value_diagnostics() {
 }
 
 #[test]
-fn bash_readline_and_sushline_match_crlf_set_value_and_lf_control() {
+fn bash_readline_preserves_crlf_set_bug_while_sushline_normalizes_it() {
     let identity = super::host_readline::host_readline_identity().expect("Readline identity");
     assert_eq!(identity.release, super::host_readline::MEASURED_RELEASE);
-    // Only the dedicated pinned-CI runner enables reporting. Normal oracle
-    // assertions (and their diagnostics) remain unchanged outside that mode.
+    // Only the dedicated pinned-CI runner enables reporting. GNU keeps the
+    // CR on this boolean value; Sushline treats CRLF as a line ending.
     let report_path = std::env::var_os("SUSHLINE_CRLF_SET_VALUE_REPORT");
     if report_path.is_some() {
         assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
@@ -130,7 +130,7 @@ fn bash_readline_and_sushline_match_crlf_set_value_and_lf_control() {
     );
     let keys = b"abc\x0fX\r";
     for (ending, expected_bash, expected_sushline) in
-        [("\r\n", "abc", "abc"), ("\n", "abcMX", "abcMX")]
+        [("\r\n", "abc", "abcMX"), ("\n", "abcMX", "abcMX")]
     {
         let inputrc = format!(
             "set completion-ignore-case on{ending}$if completion-ignore-case = on\n\"\\C-o\": \"M\"\n$endif\n"
@@ -176,7 +176,7 @@ fn bash_readline_and_sushline_match_crlf_set_value_and_lf_control() {
 }
 
 #[test]
-fn bash_readline_and_sushline_match_crlf_set_value_forms_and_lf_control() {
+fn bash_readline_and_sushline_normalize_crlf_set_values_by_category() {
     super::host::require_oracle_host();
     assert_eq!(
         super::host_readline::host_readline_identity()
@@ -184,12 +184,10 @@ fn bash_readline_and_sushline_match_crlf_set_value_forms_and_lf_control() {
             .release,
         super::host_readline::MEASURED_RELEASE
     );
-    // Paired LF/CRLF `set` lines for one boolean, one enum, one numeric, and
-    // one quoted-string value. The LF line is the control: the downstream
-    // `$if` selects the `\C-o` macro in both editors. The CRLF line only
-    // requires GNU and Sushline to agree with each other.
+    // CRLF settings with a following LF `$if` cover a boolean, enum, numeric,
+    // and quoted value. Sushline normalizes them all; pinned GNU retains CR for
+    // the boolean and enum but already accepts the numeric and quoted forms.
     let keys = b"abc\x0f\r";
-    let mut differences = Vec::new();
     for (label, variable, set_value, condition_value) in [
         ("boolean", "show-all-if-ambiguous", "on", "on"),
         ("enum", "bell-style", "visible", "visible"),
@@ -221,17 +219,13 @@ fn bash_readline_and_sushline_match_crlf_set_value_forms_and_lf_control() {
         };
         let gnu_selected = selected(&bash);
         let sushline_selected = selected(&sushline);
-        if gnu_selected != sushline_selected {
-            differences.push(format!(
-                "{label}: gnu_selected={gnu_selected}, sushline_selected={sushline_selected}"
-            ));
-        }
+        assert_eq!(
+            gnu_selected,
+            matches!(label, "numeric" | "quoted"),
+            "pinned GNU CRLF behavior for {label}"
+        );
+        assert!(sushline_selected, "Sushline CRLF behavior for {label}");
     }
-    assert!(
-        differences.is_empty(),
-        "CRLF set-value categories differ: {}",
-        differences.join("; ")
-    );
 }
 
 #[test]

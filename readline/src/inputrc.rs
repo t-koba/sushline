@@ -249,10 +249,8 @@ impl InputrcParser {
                 continue;
             }
 
-            // A CRLF line ending leaves its CR as the include filename's
-            // final byte, measured on the pinned host. Directive names split
-            // on whitespace other than CR, so `$else\r` and `$endif\r` keep
-            // the CR that GNU reports in their unknown-directive diagnostics.
+            // A bare CR is directive content rather than a line separator.
+            // Keep it attached to the directive name, as the measured parser does.
             if let Some(rest) = decoded.trim_start().strip_prefix('$') {
                 let mut parts = rest.split(|c: char| c.is_whitespace() && c != '\r');
                 match parts.next() {
@@ -397,20 +395,14 @@ fn trim_start_spaces_tabs(condition: &str) -> &str {
 }
 
 fn split_inputrc_lines(source: &[u8]) -> impl Iterator<Item = &[u8]> {
-    // Split only on LF, retaining other bytes including a final bare CR for
-    // binding parsing. Drop the trailing empty piece after a final LF; empty
-    // input has no lines.
-    let mut parts: Vec<&[u8]> = source.split(|byte| *byte == b'\n').collect();
-    if !source.is_empty()
-        && source.ends_with(b"\n")
-        && parts.last().is_some_and(|last| last.is_empty())
-    {
-        parts.pop();
-    }
-    if source.is_empty() {
-        parts.clear();
-    }
-    parts.into_iter()
+    source.split_inclusive(|byte| *byte == b'\n').map(|line| {
+        // Strip only the CR immediately before LF; other CR bytes are content.
+        if let Some(line) = line.strip_suffix(b"\n") {
+            line.strip_suffix(b"\r").unwrap_or(line)
+        } else {
+            line
+        }
+    })
 }
 
 /// Bind a double-quoted key containing raw non-UTF-8 bytes.
@@ -628,8 +620,8 @@ pub fn parse_binding_line_in_map(
     }
 
     // The separator is a single ':' or whitespace run; '=' right after a
-    // ':' separator is GNU's equivalency marker. CR is not whitespace
-    // here, so a CRLF function name keeps its CR and unbinds like GNU.
+    // ':' separator is GNU's equivalency marker. A bare CR is not whitespace,
+    // so it stays part of the function name.
     let equiv = nb[sep] == b':' && nb.get(sep + 1) == Some(&b'=');
     let mut vstart = sep + 1 + usize::from(equiv);
     while vstart < nb.len() && (nb[vstart] == b' ' || nb[vstart] == b'\t') {
@@ -659,17 +651,16 @@ pub fn parse_binding_line_in_map(
             decode_inputrc_bytes(token, meta_prefix)?
         } else {
             // Junk follows the closing quote without intervening
-            // whitespace (`"echo hi"junk` binds `echo hi"junk`); the CR of
-            // a CRLF macro travels the same path, preserving the measured
-            // `TRUE"\r` bytes.
+            // whitespace (`"echo hi"junk` binds `echo hi"junk`). A bare CR
+            // following the quoted value remains part of the macro bytes.
             let inner_raw = &value_str[1..token_end];
             let wrapped = format!("\"{inner_raw}\"");
             KeySequence::parse_with_meta(&wrapped, meta_prefix)?
                 .bytes()
                 .to_vec()
         };
-        // Preserve the measured double-quoted CRLF and final-bare-CR
-        // construction when the normal token path trimmed the CR.
+        // Preserve a bare CR in a quoted macro when the normal token path
+        // trimmed it as trailing whitespace.
         let mut macro_bytes = macro_bytes;
         if value_str.starts_with('"') && token.as_bytes().last() == Some(&quote) && {
             let trimmed = value_str.trim_end();
@@ -692,8 +683,8 @@ pub fn parse_binding_line_in_map(
         return Ok(());
     }
 
-    // Function token: first token on space/tab, keeping a trailing CR so
-    // CRLF names stay unknown like GNU.
+    // Function token: first token on space/tab, keeping a bare trailing CR
+    // as part of the name.
     let command_raw = value_str.split([' ', '\t']).next().unwrap_or("");
     let vi_registers = variables.is_on("sushline-vi-registers");
     let command_canon =
@@ -1134,7 +1125,7 @@ pub(crate) fn split_set_line(line: &str) -> Option<(&str, &str)> {
 }
 
 fn trim_set_value<'a>(name: &str, value: &'a str) -> &'a str {
-    // The pinned 8.3-p6 matrix keeps CR in boolean values and bell-style's enum.
+    // Preserve a bare CR in these values; CRLF is removed by line splitting.
     let preserve_cr = READLINE_BOOLEAN_VARIABLES
         .iter()
         .any(|variable| name.eq_ignore_ascii_case(variable))

@@ -929,19 +929,8 @@ pub(super) fn run_bash_readline_with_reloaded_inputrc_and_history(
 }
 
 pub(super) fn run_bash_readline_with_inputrc_path(keys: &[u8], path: &std::path::Path) -> String {
-    run_bash_readline_with_inputrc_path_and_env(keys, path, &[])
-}
-
-pub(super) fn run_bash_readline_with_inputrc_path_and_env(
-    keys: &[u8],
-    path: &std::path::Path,
-    env: &[(&str, &str)],
-) -> String {
     let mut command = CommandBuilder::new("bash");
     command.env("INPUTRC", path.to_string_lossy().as_ref());
-    for (name, value) in env {
-        command.env(name, value);
-    }
     command.args([
         "--noprofile",
         "--norc",

@@ -626,3 +626,17 @@ fn bash_readline_and_sushline_handle_same_vi_eof_maybe() {
         "bash={bash}\nsushline={sushline}"
     );
 }
+
+#[test]
+fn bash_readline_and_sushline_vi_insert_arrow_keys_navigate_history() {
+    let inputrc = "set editing-mode vi\nset keymap vi-insert";
+    let history = ["older", "newer"];
+    let cases = [BatchedEditingCase {
+        context: "vi-insert up then down restores the draft",
+        keys: b"draft\x1b[A\x1b[B\r".to_vec(),
+        expected: b"draft",
+        expected_bells: Some(0),
+    }];
+    let cwd = std::env::current_dir().expect("current directory");
+    assert_batched_editing_cases_seeded(&cwd, inputrc, &[], &history, &cases);
+}

@@ -68,12 +68,12 @@
   nonfilename matches do not widen `visible-stats` columns. Case-insensitive
   matching no longer skips typed characters when case pairs differ in UTF-8
   length.
-- Long lines, pastes and queued reads need fewer scans and copies. Character
-  searches and vi `r` avoid copying full input batches; history searches reuse
-  queries, and expansion streams word ranges, stops at numeric endpoints and
-  avoids repeated copies. Character counts remain accurate after line kills,
-  and repeated-text allocation failure returns `ReadlineError::Io`
-  (`OutOfMemory`).
+- Long horizontal lines redraw with less allocation. Long pastes and queued
+  reads need fewer scans and copies: character searches and vi `r` avoid
+  copying full input batches; history searches reuse queries, and expansion
+  streams word ranges, stops at numeric endpoints and avoids repeated copies.
+  Character counts remain accurate after line kills, and repeated-text
+  allocation failure returns `ReadlineError::Io` (`OutOfMemory`).
 
 ## Terminal ownership and signals
 

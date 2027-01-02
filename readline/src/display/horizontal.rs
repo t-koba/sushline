@@ -42,6 +42,14 @@ struct Unit {
     /// The buffer bytes the unit covers; zero for prompt and hidden text.
     bytes: usize,
     hidden: bool,
+    /// Contiguous plain ASCII buffer cells have identical byte/text/cell offsets.
+    linear_ascii: bool,
+}
+
+impl Unit {
+    fn is_linear_buffer(&self) -> bool {
+        self.linear_ascii
+    }
 }
 
 impl DisplayLine {
@@ -54,12 +62,20 @@ impl DisplayLine {
         })
     }
 
-    fn push_unit(&mut self, len: usize, width: usize, bytes: usize, hidden: bool) {
+    fn push_unit(
+        &mut self,
+        len: usize,
+        width: usize,
+        bytes: usize,
+        hidden: bool,
+        linear_ascii: bool,
+    ) {
         self.units.push(Unit {
             len,
             width,
             bytes,
             hidden,
+            linear_ascii,
         });
         self.width += width;
     }
@@ -69,12 +85,12 @@ impl DisplayLine {
     pub(crate) fn push_cell(&mut self, text: &str, width: usize) {
         self.prompt_bytes += rendered_string_to_bytes(text).len();
         self.text.push_str(text);
-        self.push_unit(text.len(), width, 0, false);
+        self.push_unit(text.len(), width, 0, false, false);
     }
 
     pub(crate) fn push_geometry_width(&mut self, width: usize) {
         for _ in 0..width {
-            self.push_unit(0, 1, 0, false);
+            self.push_unit(0, 1, 0, false, false);
         }
     }
 
@@ -85,7 +101,19 @@ impl DisplayLine {
     ) {
         let start = self.text.len();
         let width = render(&mut self.text);
-        self.push_unit(self.text.len() - start, width, bytes, false);
+        let text = &self.text[start..];
+        let len = text.len();
+        let linear = width > 0 && bytes == len && width == len && text.is_ascii();
+        let joins_previous = linear && self.units.last().is_some_and(Unit::is_linear_buffer);
+        if joins_previous {
+            let previous = self.units.last_mut().expect("checked above");
+            previous.len += len;
+            previous.width += width;
+            previous.bytes += bytes;
+            self.width += width;
+        } else {
+            self.push_unit(len, width, bytes, false, linear);
+        }
     }
 
     pub(crate) fn push_hidden(&mut self, text: &str) {
@@ -93,7 +121,7 @@ impl DisplayLine {
             self.finish_prompt_line(text);
         } else {
             self.text.push_str(text);
-            self.push_unit(text.len(), 0, 0, true);
+            self.push_unit(text.len(), 0, 0, true, false);
         }
     }
 
@@ -182,7 +210,7 @@ impl DisplayLine {
             .map(|ch| if ch == '\x1b' { 1 } else { char_width(ch) })
             .sum();
         self.text.push_str(text);
-        self.push_unit(text.len(), width, 0, true);
+        self.push_unit(text.len(), width, 0, true, false);
     }
 
     fn finish_prompt_line(&mut self, suffix: &str) {
@@ -226,7 +254,7 @@ impl DisplayLine {
             .collect();
         self.units.clear();
         if !self.text.is_empty() {
-            self.push_unit(self.text.len(), 0, 0, true);
+            self.push_unit(self.text.len(), 0, 0, true, false);
         }
         self.width = 0;
         self.point = 0;
@@ -417,6 +445,16 @@ impl HorizontalViewport {
                 // advance the column but never clip or split; they keep the
                 // preceding base visibility for combining marks.
                 out.push_str(text);
+            } else if unit.is_linear_buffer() {
+                // Contiguous single-cell ASCII buffer cells share one unit;
+                // slice the run at the same cell boundaries as individual
+                // units without expanding it again for clipping.
+                let visible_start = start.saturating_sub(col).min(unit.width);
+                let visible_end = end.saturating_sub(col).min(unit.width);
+                if visible_start < visible_end {
+                    out.push_str(&text[visible_start..visible_end]);
+                }
+                base_visible = visible_start < visible_end && visible_end == unit.width;
             } else if unit.width == 0 {
                 // Zero-width buffer marks follow the preceding base, even
                 // across intervening hidden units.
@@ -475,7 +513,14 @@ impl HorizontalViewport {
         let mut bytes = 0;
         for unit in &line.units {
             let next = cell + unit.width;
-            if next > cell_end {
+            if unit.is_linear_buffer() {
+                let cells_left = cell_end.saturating_sub(cell).min(unit.width);
+                let bytes_left = byte_budget.saturating_sub(bytes).min(unit.bytes);
+                let kept = cells_left.min(bytes_left);
+                if kept < unit.width {
+                    return cell + kept;
+                }
+            } else if next > cell_end {
                 break;
             }
             bytes += unit.bytes;
@@ -510,8 +555,13 @@ impl HorizontalViewport {
         let mut cell: usize = 0;
         let mut bytes: usize = 0;
         for unit in &line.units {
-            if unit.bytes > 0 && bytes >= self.offset {
-                return cell.saturating_sub(1);
+            if unit.bytes > 0 {
+                if bytes >= self.offset {
+                    return cell.saturating_sub(1);
+                }
+                if unit.is_linear_buffer() && self.offset <= bytes + unit.bytes {
+                    return cell + self.offset - bytes - 1;
+                }
             }
             cell += unit.width;
             bytes += unit.bytes;
@@ -524,8 +574,13 @@ impl HorizontalViewport {
         let mut col: usize = 0;
         let mut bytes: usize = 0;
         for unit in &line.units {
-            if unit.bytes > 0 && col >= cell {
-                return bytes;
+            if unit.bytes > 0 {
+                if col >= cell {
+                    return bytes;
+                }
+                if unit.is_linear_buffer() && cell <= col + unit.width {
+                    return bytes + cell - col;
+                }
             }
             col += unit.width;
             bytes += unit.bytes;

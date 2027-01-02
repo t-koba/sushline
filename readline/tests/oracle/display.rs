@@ -1460,7 +1460,12 @@ fn sushline_multibyte_colored_prompt_redraw_preserves_nonzero_start_column() {
     command.env("SUSHLINE_INITIAL_COLUMN", "3");
     command.env("SUSHLINE_HISTORY", "");
 
-    let output = run_pty_steps_until(command, &[("$ ", keys.as_slice())], "SUSHLINE_ACCEPTED:");
+    let output = run_sushline_steps_with_size_until(
+        command,
+        &[("$ ", keys.as_slice())],
+        pty_size(24, 80),
+        "SUSHLINE_ACCEPTED:",
+    );
     assert_eq!(
         accepted_line(&output).as_deref(),
         Some(line.as_str()),

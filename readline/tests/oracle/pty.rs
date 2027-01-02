@@ -2318,10 +2318,9 @@ pub(super) fn run_pty_steps_until_screen_row(
     )
 }
 
-/// Sends the next input only when the active cursor row has the expected text.
-/// This prevents an earlier matching row elsewhere on the screen from
-/// satisfying a later redraw gate.
-pub(super) fn run_pty_steps_until_cursor_row(
+/// Run a Sushline-only script without the pinned GNU host; send each input
+/// only when the active cursor row has the expected text, not an earlier row.
+pub(super) fn run_sushline_steps_until_cursor_row(
     command: CommandBuilder,
     steps_before_row: &[(&str, &[u8])],
     row_marker: &str,
@@ -2338,6 +2337,7 @@ pub(super) fn run_pty_steps_until_cursor_row(
         }),
         steps_after_row,
         stop_marker,
+        false,
     )
 }
 
@@ -2347,6 +2347,7 @@ fn run_pty_steps_until_markers<'a>(
     marker_steps: impl IntoIterator<Item = PtyInputStep<'a>>,
     steps_after_rows: &'a [(&'a str, &'a [u8])],
     stop_marker: &str,
+    require_oracle_host: bool,
 ) -> String {
     let mut steps = byte_steps(steps_before_rows);
     steps.extend(marker_steps);
@@ -2361,7 +2362,7 @@ fn run_pty_steps_until_markers<'a>(
             stop_count: 1,
             timeout: PTY_HANG_BOUND,
             boundaries: None,
-            require_oracle_host: true,
+            require_oracle_host,
         },
     ))
 }
@@ -2385,6 +2386,7 @@ pub(super) fn run_pty_steps_until_screen_rows(
         }),
         steps_after_rows,
         stop_marker,
+        true,
     )
 }
 

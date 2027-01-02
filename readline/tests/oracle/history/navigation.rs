@@ -127,7 +127,7 @@ fn bash_and_sushline_single_byte_colored_prompt_history_recall() {
         ("$ ", long_command.as_bytes()),
         ("$ ", b"\x1b[A\x1b[A".as_slice()),
     ];
-    let sushline_output = run_pty_steps_until_cursor_row(
+    let sushline_output = run_sushline_steps_until_cursor_row(
         sushline,
         &sushline_steps,
         "White green $ true 1",
@@ -176,7 +176,7 @@ fn sushline_utf8_colored_prompt_recalls_wrapped_history() {
         ("$ ", long_command.as_bytes()),
         ("$ ", b"\x1b[A\x1b[A".as_slice()),
     ];
-    let output = run_pty_steps_until_cursor_row(
+    let output = run_sushline_steps_until_cursor_row(
         sushline,
         &steps,
         "White green $ true 1",

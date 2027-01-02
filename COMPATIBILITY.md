@@ -98,8 +98,10 @@ must not assume the entries form a contiguous slice. Case-insensitive editor sea
 matching on supported UTF-8 locale paths and otherwise falls back to ASCII-byte matching; it is not full
 Unicode case folding. The standalone byte-search helper folds ASCII only. In UTF-8 incremental search, an
 unquoted NUL is ignored so the query can continue, while quoted NUL is literal; this is an intentional
-difference from GNU Readline 8.3, which freezes the query. See [History tests](history/tests/history.rs), the
-[backend contract](history/tests/backend.rs), and [paired history oracles](readline/tests/oracle/history.rs).
+difference from GNU Readline 8.3, which freezes the query. With UTF-8 input and `convert-meta` off, an
+unquoted invalid high byte stays in Sushline's incremental-search query and preserves the last match when the
+query fails; Readline 8.3-p6 inserts that byte into the recalled line instead. See [History tests](history/tests/history.rs), the [backend contract](history/tests/backend.rs),
+and [paired history oracles](readline/tests/oracle/history.rs).
 
 A separate [benchmark workflow](.github/workflows/history-benchmark.yml) measures large-file loading on its
 configured host and fixtures. Its results are not a general performance guarantee.

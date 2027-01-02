@@ -1640,14 +1640,14 @@ fn bash_readline_and_sushline_retain_match_after_invalid_query_bytes() {
     }
 }
 
-/// An unquoted invalid byte extends the incremental query without losing the
-/// last successful match. Keep Meta conversion off so the byte is delivered as
-/// query input in both editors.
+/// Readline 8.3-p6 inserts an unquoted invalid high byte into the recalled
+/// line after reverse search. Sushline keeps it in the failed query and
+/// retains the prior match instead.
 #[test]
-fn bash_readline_and_sushline_retain_match_after_unquoted_invalid_query_byte() {
+fn bash_readline_and_sushline_diverge_on_unquoted_invalid_query_byte() {
     require_oracle_host();
     if !host_carries_measured_release() {
-        eprintln!("Invalid-byte retention was measured on Readline 8.3");
+        eprintln!("Invalid-byte behavior was measured on Readline 8.3");
         return;
     }
     let history = ["alpha one", "beta two", "alpha three"];
@@ -1658,12 +1658,19 @@ fn bash_readline_and_sushline_retain_match_after_unquoted_invalid_query_byte() {
         run_bash_readline_with_inputrc_file_and_history_and_env(keys, inputrc, &history, &env);
     let sushline =
         run_sushline_harness_with_inputrc_and_history_and_env(keys, inputrc, &history, &env);
-    assert_bash_sushline_line_and_bells(
-        "unquoted invalid query byte",
-        "alpha three",
-        2,
-        &bash,
-        &sushline,
+    assert_eq!(
+        accepted_line(&bash).as_deref(),
+        Some("alph\u{fffd}ba three"),
+        "{bash}"
+    );
+    assert_eq!(
+        accepted_line(&sushline).as_deref(),
+        Some("alpha three"),
+        "bash={bash}\nsushline={sushline}"
+    );
+    assert!(
+        sushline.contains("(failed reverse-i-search)`a\u{fffd}b': alpha three"),
+        "Sushline must keep the invalid byte in the failed query: {sushline}"
     );
 }
 

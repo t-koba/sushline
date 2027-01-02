@@ -37,8 +37,10 @@
   braces. Search supports line-start anchors; Ctrl-W deletes a word, Ctrl-U
   clears the query, and Backspace deletes a character or exits an empty query.
   Ending a search no longer turns the next key into Meta input or carries
-  partial UTF-8 into later queries. Ctrl-V quotes Ctrl-C in searches and
-  named commands without changing signal handling.
+  partial UTF-8 into later queries. Unquoted invalid high bytes stay in UTF-8
+  search queries, preserving the last match when an extension fails. Ctrl-V
+  quotes Ctrl-C in searches and named commands without changing signal
+  handling.
 - History navigation preserves drafts and live undo state. Prefix and
   substring history-search commands keep recalled edits available while
   navigating, then restore an edit if another line is accepted or the read

@@ -70,12 +70,7 @@ impl History {
         }
         let cursor = self.cursor?;
         let start = cursor + 1;
-        let prefilter = prefix.len() > 1;
-        let prefix_mask = if prefilter {
-            byte_bigram_mask(prefix)
-        } else {
-            0
-        };
+        let prefix_mask = (prefix.len() > 1).then(|| byte_bigram_mask(prefix));
 
         let found = self
             .entries
@@ -83,7 +78,7 @@ impl History {
             .enumerate()
             .find_map(|(offset, entry)| {
                 let index = start + offset;
-                if prefilter && self.search_masks[index] & prefix_mask != prefix_mask {
+                if prefix_mask.is_some_and(|mask| self.search_masks[index] & mask != mask) {
                     return None;
                 }
                 starts_with_bytes(&entry.line_bytes, prefix, ignore_case).then_some(index)
@@ -115,18 +110,13 @@ impl History {
             return None;
         }
         let end = before.unwrap_or(self.entries.len()).min(self.entries.len());
-        let prefilter = needle.len() > 1;
-        let needle_mask = if prefilter {
-            byte_bigram_mask(needle)
-        } else {
-            0
-        };
+        let needle_mask = (needle.len() > 1).then(|| byte_bigram_mask(needle));
         self.entries
             .range(..end)
             .enumerate()
             .rev()
             .find_map(|(index, entry)| {
-                if prefilter && self.search_masks[index] & needle_mask != needle_mask {
+                if needle_mask.is_some_and(|mask| self.search_masks[index] & mask != mask) {
                     return None;
                 }
                 find_bytes(&entry.line_bytes, needle).map(|_| (index, entry.line_bytes.clone()))
@@ -148,18 +138,13 @@ impl History {
             .map(|idx| idx.saturating_add(1))
             .unwrap_or(0)
             .min(self.entries.len());
-        let prefilter = needle.len() > 1;
-        let needle_mask = if prefilter {
-            byte_bigram_mask(needle)
-        } else {
-            0
-        };
+        let needle_mask = (needle.len() > 1).then(|| byte_bigram_mask(needle));
         self.entries
             .range(start..)
             .enumerate()
             .find_map(|(offset, entry)| {
                 let index = start + offset;
-                if prefilter && self.search_masks[index] & needle_mask != needle_mask {
+                if needle_mask.is_some_and(|mask| self.search_masks[index] & mask != mask) {
                     return None;
                 }
                 find_bytes(&entry.line_bytes, needle).map(|_| (index, entry.line_bytes.clone()))
@@ -290,12 +275,7 @@ impl History {
         if needle.is_empty() || self.entries.is_empty() {
             return None;
         }
-        let prefilter = !anchored && needle.len() > 1;
-        let needle_mask = if prefilter {
-            byte_bigram_mask(needle)
-        } else {
-            0
-        };
+        let needle_mask = (!anchored && needle.len() > 1).then(|| byte_bigram_mask(needle));
         match direction {
             HistoryDirection::Previous => {
                 let end = pos.min(self.entries.len().saturating_sub(1));
@@ -305,7 +285,7 @@ impl History {
                     .enumerate()
                     .rev()
                     .find_map(|(idx, entry)| {
-                        if prefilter && self.search_masks[idx] & needle_mask != needle_mask {
+                        if needle_mask.is_some_and(|mask| self.search_masks[idx] & mask != mask) {
                             return None;
                         }
                         let byte_offset = if anchored {
@@ -331,7 +311,7 @@ impl History {
                     .enumerate()
                     .find_map(|(offset, entry)| {
                         let index = start + offset;
-                        if prefilter && self.search_masks[index] & needle_mask != needle_mask {
+                        if needle_mask.is_some_and(|mask| self.search_masks[index] & mask != mask) {
                             return None;
                         }
                         let byte_offset = if anchored {
@@ -379,19 +359,14 @@ impl History {
         let current_matches =
             find_bytes_with_case(&self.entries[start].line_bytes, needle, ignore_case).is_some();
         let first = start + usize::from(current_matches);
-        let prefilter = needle.len() > 1;
-        let needle_mask = if prefilter {
-            byte_bigram_mask(needle)
-        } else {
-            0
-        };
+        let needle_mask = (needle.len() > 1).then(|| byte_bigram_mask(needle));
         let found = self
             .entries
             .range(first..)
             .enumerate()
             .find_map(|(offset, entry)| {
                 let index = first + offset;
-                if prefilter && self.search_masks[index] & needle_mask != needle_mask {
+                if needle_mask.is_some_and(|mask| self.search_masks[index] & mask != mask) {
                     return None;
                 }
                 find_bytes_with_case(&entry.line_bytes, needle, ignore_case).map(|_| index)

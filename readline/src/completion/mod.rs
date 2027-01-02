@@ -281,10 +281,9 @@ pub enum SymlinkTargetKind {
 /// back to spelling-based lookup. `Debug` and equality use only the visible
 /// replacement and display text, and so does display provenance below.
 pub struct CompletionCandidate {
-    /// Replacement.
+    /// Replacement bytes.
     pub replacement: Vec<u8>,
-    /// Display.
-    pub display: Option<String>,
+    display: Option<String>,
     filename: Option<CandidateFilename>,
     /// True only when `display` already carries built-in rendered listing
     /// text from `filename_display_name` (raw bytes marked, controls

@@ -808,7 +808,7 @@ where
                     )
                 });
                 let color_end = if matches!(metadata, Some(FilenameMetadata::Annotated(_)))
-                    && candidate.display.is_some()
+                    && candidate.display_text().is_some()
                 {
                     let has_label_suffix = visible_marker.is_some_and(|marker| {
                         item.get(..label_end)

@@ -1,5 +1,8 @@
 ## Upgrading
 
+- `CompletionCandidate::display` is private; use `display_text()` to read it
+  and `set_display()` to replace it, keeping built-in rendered-text provenance
+  coherent.
 - `history::expansion::command_words` now yields borrowed byte slices; use
   `history_tokenize` for owned words. `HistoryRangePolicy` and
   `HistoryReadOptions::range_policy` are removed: range calls now include FROM

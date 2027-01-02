@@ -1041,7 +1041,7 @@ mod tests {
                 assert_eq!(response.candidates.len(), 1);
                 let candidate = &response.candidates[0];
                 assert_eq!(candidate.replacement_bytes(), expected);
-                assert_eq!(candidate.display.as_deref(), Some("report.txt"));
+                assert_eq!(candidate.display_text(), Some("report.txt"));
                 assert_eq!(filename_display_name(&expected), "report.txt");
                 assert_eq!(
                     completion_replacement_path(&word, &expected).unwrap(),
@@ -1114,7 +1114,7 @@ mod tests {
             assert!(
                 response.candidates.iter().any(|candidate| {
                     candidate.replacement_bytes() == expected
-                        && candidate.display.as_deref() == Some("report.txt")
+                        && candidate.display_text() == Some("report.txt")
                 }),
                 "missing drive-relative file candidate"
             );
@@ -1124,7 +1124,7 @@ mod tests {
         let response = complete_directories_bytes(&word, &opts);
         assert_eq!(response.candidates.len(), 1);
         assert!(response.candidates[0].replacement_bytes() == expected);
-        assert_eq!(response.candidates[0].display.as_deref(), Some("folder/"));
+        assert_eq!(response.candidates[0].display_text(), Some("folder/"));
         assert!(response.options.nospace);
         assert!(
             crate::hooks::with_detached_hook_editor(|editor| filename_directory_completion(
@@ -1153,7 +1153,7 @@ mod tests {
         let response = complete_directories_bytes(&word, &opts);
         assert_eq!(response.candidates.len(), 1);
         assert_eq!(response.candidates[0].replacement_bytes(), expected);
-        assert_eq!(response.candidates[0].display.as_deref(), Some("folder/"));
+        assert_eq!(response.candidates[0].display_text(), Some("folder/"));
         assert!(response.options.nospace);
         // A full replacement must not be joined to the typed parent twice;
         // a basename-only replacement must be resolved against that parent.
@@ -1227,7 +1227,7 @@ mod tests {
         opts.mark_directories = false;
         let response = complete_directories_bytes(&word, &opts);
         assert_eq!(response.candidates[0].replacement_bytes(), expected);
-        assert_eq!(response.candidates[0].display.as_deref(), Some("folder"));
+        assert_eq!(response.candidates[0].display_text(), Some("folder"));
         let marking = crate::hooks::with_detached_hook_editor(|editor| {
             filename_directory_completion(&word, b"folder", &opts, None, &mut (), None, editor)
         })
@@ -1372,7 +1372,7 @@ mod tests {
         assert_eq!(response.candidates.len(), 1);
         let candidate = &response.candidates[0];
         assert!(candidate.replacement_bytes().ends_with(&raw));
-        let listed = candidate.display.as_deref().expect("file display");
+        let listed = candidate.display_text().expect("file display");
         assert_eq!(listed, "probe^[[2Jend");
         assert!(!listed.contains('\u{1b}'));
         // The shared basename helper used by the listing fallback agrees.

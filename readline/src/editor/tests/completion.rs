@@ -245,7 +245,7 @@ fn filename_completion_honors_mark_directories_and_map_case() {
     assert_eq!(response.candidates.len(), 1);
     assert!(response.candidates[0].replacement.ends_with(b"alpha-dir"));
     assert!(!response.candidates[0].replacement.ends_with(b"/"));
-    assert_eq!(response.candidates[0].display.as_deref(), Some("alpha-dir"));
+    assert_eq!(response.candidates[0].display_text(), Some("alpha-dir"));
 }
 
 #[cfg(unix)]
@@ -268,10 +268,7 @@ fn filename_completion_marks_symlinked_directories_like_readline() {
     assert!(response.options.nospace);
     assert!(response.candidates[0].replacement.ends_with(b"alpha-link"));
     assert!(!response.candidates[0].replacement.ends_with(b"/"));
-    assert_eq!(
-        response.candidates[0].display.as_deref(),
-        Some("alpha-link/")
-    );
+    assert_eq!(response.candidates[0].display_text(), Some("alpha-link/"));
 
     line.load_inputrc_str("set mark-symlinked-directories on")
         .unwrap();
@@ -284,10 +281,7 @@ fn filename_completion_marks_symlinked_directories_like_readline() {
     assert!(response.options.nospace);
     assert!(response.candidates[0].replacement.ends_with(b"alpha-link"));
     assert!(!response.candidates[0].replacement.ends_with(b"/"));
-    assert_eq!(
-        response.candidates[0].display.as_deref(),
-        Some("alpha-link/")
-    );
+    assert_eq!(response.candidates[0].display_text(), Some("alpha-link/"));
 
     line.load_inputrc_str("set mark-directories off").unwrap();
     let response = complete_filenames_bytes(
@@ -299,10 +293,7 @@ fn filename_completion_marks_symlinked_directories_like_readline() {
     assert!(response.options.nospace);
     assert!(response.candidates[0].replacement.ends_with(b"alpha-link"));
     assert!(!response.candidates[0].replacement.ends_with(b"/"));
-    assert_eq!(
-        response.candidates[0].display.as_deref(),
-        Some("alpha-link")
-    );
+    assert_eq!(response.candidates[0].display_text(), Some("alpha-link"));
 }
 
 #[cfg(target_os = "linux")]

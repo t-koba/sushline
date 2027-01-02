@@ -159,6 +159,29 @@ fn prompt_wrap_is_recomputed_after_terminal_widens() {
     assert_eq!(line.terminal.moved_up, vec![1]);
 }
 
+#[test]
+fn prompt_cursor_repositions_after_widening_with_multiple_hidden_spans() {
+    let terminal = MemoryTerminal::with_events(vec![
+        TerminalEvent::Resize(TerminalSize {
+            columns: 80,
+            rows: 10,
+        }),
+        TerminalEvent::Bytes(b"x\r".to_vec()),
+    ]);
+    let mut line = Editor::new(Config::default(), terminal, History::new());
+    line.terminal.columns = 40;
+    // At 40 columns, the closing hidden span lies after the wrap point.
+    let text = format!(r"\[\e[31m\]{}\[\e[0m\]{}", "a".repeat(45), "b".repeat(5));
+    let prompt = Prompt::with_escapes(text, crate::PromptEscapes::Shell);
+    assert_eq!(prompt.width(), 50);
+
+    assert_eq!(
+        line.read_line(prompt, &mut ()).unwrap(),
+        ReadlineResult::Line(b"x".to_vec())
+    );
+    assert_eq!(line.terminal.moved_columns.last(), Some(&51));
+}
+
 #[cfg(unix)]
 #[test]
 fn ordinary_resize_does_not_invoke_signal_event_hook() {

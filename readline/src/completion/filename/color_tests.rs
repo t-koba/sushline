@@ -1505,21 +1505,11 @@ fn inactive_ex_and_setid_classes_reach_mh_for_multihardlink_files() {
     // to `mh` for multi-link files before the suffix/`fi` chain, and an
     // inactive `su`/`sg` on a non-executable file resolves as a regular
     // file, skipping `ex` for the same chain.
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = tempfile::tempdir().expect("temp dir");
-    let hard_exec = dir.path().join("match-hard-exec");
-    let single_exec = dir.path().join("match-single-exec");
-    fs::write(&hard_exec, b"").expect("write hard-link fixture");
-    fs::write(&single_exec, b"").expect("write single-link fixture");
+    let hard_exec = file_with_mode(dir.path(), "match-hard-exec", 0o755);
+    file_with_mode(dir.path(), "match-single-exec", 0o755);
     fs::hard_link(&hard_exec, dir.path().join("anchor-hard-exec")).expect("link fixture");
-    for path in [&hard_exec, &single_exec] {
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755))
-            .expect("chmod executable fixture");
-    }
-    let nosuid = dir.path().join("match-nosuid");
-    fs::write(&nosuid, b"").expect("write setuid fixture");
-    fs::set_permissions(&nosuid, fs::Permissions::from_mode(0o4644)).expect("chmod setuid fixture");
+    file_with_mode(dir.path(), "match-nosuid", 0o4644);
 
     let cases: [(&str, &[(&str, &str)]); 4] = [
         (

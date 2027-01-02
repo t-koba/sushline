@@ -656,7 +656,7 @@ pub(super) fn collect_records(
 }
 
 enum HistoryLine<'a> {
-    Timestamp(Vec<u8>),
+    Timestamp(&'a [u8]),
     Command(&'a mut Vec<u8>),
 }
 
@@ -719,7 +719,7 @@ impl HistoryLines {
                 self.line.truncate(index);
             }
             let item = if timestamped && self.is_timestamp() {
-                HistoryLine::Timestamp(self.line.clone())
+                HistoryLine::Timestamp(&self.line)
             } else {
                 HistoryLine::Command(&mut self.line)
             };
@@ -802,7 +802,7 @@ fn scan_records(
         let mut current_timestamp = None;
         lines.scan(|line| match line {
             HistoryLine::Timestamp(timestamp) => {
-                current_timestamp = Some(timestamp);
+                current_timestamp = keep_bytes.then(|| timestamp.to_vec());
                 true
             }
             HistoryLine::Command(line) => {
@@ -841,7 +841,11 @@ fn scan_records(
         HistoryLine::Timestamp(timestamp) => {
             flush(&mut block);
             block = JoinedBlock {
-                timestamp: Some(if keep_bytes { timestamp } else { Vec::new() }),
+                timestamp: Some(if keep_bytes {
+                    timestamp.to_vec()
+                } else {
+                    Vec::new()
+                }),
                 bytes: std::mem::take(&mut block.bytes),
                 ..Default::default()
             };

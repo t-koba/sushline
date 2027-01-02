@@ -565,9 +565,24 @@ fn leading_tilde_context(context: &CompletionContext) -> LeadingTildeContext {
     LeadingTildeContext::Unquoted
 }
 
-pub(crate) fn is_executable_file(path: &Path) -> bool {
-    path.metadata()
-        .is_ok_and(|metadata| metadata_is_executable(&metadata))
+pub(crate) fn is_executable_file(path: &Path, pathext: Option<&std::ffi::OsStr>) -> bool {
+    let Ok(metadata) = path.metadata() else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        let _ = pathext;
+        metadata_is_executable(&metadata)
+    }
+    #[cfg(windows)]
+    {
+        metadata.is_file() && windows_path_extension_is_executable(path, pathext)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = pathext;
+        metadata.is_file()
+    }
 }
 
 fn metadata_is_executable(metadata: &fs::Metadata) -> bool {
@@ -580,6 +595,29 @@ fn metadata_is_executable(metadata: &fs::Metadata) -> bool {
     {
         metadata.is_file()
     }
+}
+
+#[cfg(any(windows, test))]
+fn windows_path_extension_is_executable(path: &Path, pathext: Option<&std::ffi::OsStr>) -> bool {
+    const DEFAULT_PATHEXT: &str = ".COM;.EXE;.BAT;.CMD";
+    let Some(extension) = path.extension().and_then(|extension| extension.to_str()) else {
+        return false;
+    };
+    let extensions = match pathext {
+        Some(pathext) => {
+            let Some(pathext) = pathext.to_str() else {
+                return false;
+            };
+            pathext
+        }
+        None => DEFAULT_PATHEXT,
+    };
+    extensions.split(';').any(|candidate| {
+        candidate
+            .trim()
+            .trim_start_matches('.')
+            .eq_ignore_ascii_case(extension)
+    })
 }
 
 fn filename_stat_kind(
@@ -821,6 +859,47 @@ mod color_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_command_extensions_follow_pathext_case_insensitively() {
+        let extensions = std::ffi::OsStr::new(".EXE;.cmd;.PS1");
+        assert!(windows_path_extension_is_executable(
+            Path::new("tool.exe"),
+            Some(extensions)
+        ));
+        assert!(windows_path_extension_is_executable(
+            Path::new("script.PS1"),
+            Some(extensions)
+        ));
+        assert!(!windows_path_extension_is_executable(
+            Path::new("notes.txt"),
+            Some(extensions)
+        ));
+        assert!(!windows_path_extension_is_executable(
+            Path::new("extensionless"),
+            Some(extensions)
+        ));
+    }
+
+    #[test]
+    fn windows_command_extensions_default_only_when_pathext_is_unset() {
+        assert!(windows_path_extension_is_executable(
+            Path::new("tool.EXE"),
+            None
+        ));
+        assert!(windows_path_extension_is_executable(
+            Path::new("script.cmd"),
+            None
+        ));
+        assert!(!windows_path_extension_is_executable(
+            Path::new("notes.txt"),
+            None
+        ));
+        assert!(!windows_path_extension_is_executable(
+            Path::new("tool.exe"),
+            Some(std::ffi::OsStr::new(""))
+        ));
+    }
 
     #[test]
     fn tilde_filename_uses_current_uid_when_home_is_unset() {

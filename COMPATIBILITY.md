@@ -67,8 +67,10 @@ bytes in this case: in C.UTF-8 it matches `kzz` to `Kelvin`, while sushline
 rejects that match and accepts `ke`.
 
 Built-in filename completion supports directory marking, visible file-kind suffixes, and configured
-`LS_COLORS` styles. Directory insertion and listing use separate policy for symlinks to directories; file-kind
-annotations let providers supply portable metadata without requiring a matching host path. Filesystem-derived
+`LS_COLORS` styles. Command completion checks Unix execute bits; on Windows it filters `PATH` entries by
+`PATHEXT`, defaulting to `.COM;.EXE;.BAT;.CMD` only when that variable is unset. Directory insertion and
+listing use separate policy for symlinks to directories; file-kind annotations let providers supply portable
+metadata without requiring a matching host path. Filesystem-derived
 special-file and mode information is platform-dependent. Filename data remains byte-oriented, including
 invalid Unix filename bytes. The paired [completion oracles](readline/tests/oracle/completion.rs) and
 [completion tests](readline/tests/completion.rs) cover selected quoting, lookup, classification, display, and

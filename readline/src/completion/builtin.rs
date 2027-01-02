@@ -11,6 +11,10 @@ use std::process::Command;
 
 pub(super) fn complete_commands_bytes(word: &[u8]) -> CompletionResponse {
     let mut candidates = Vec::new();
+    #[cfg(windows)]
+    let pathext = std::env::var_os("PATHEXT");
+    #[cfg(not(windows))]
+    let pathext: Option<std::ffi::OsString> = None;
     if let Some(path) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path) {
             let Ok(entries) = fs::read_dir(dir) else {
@@ -21,7 +25,7 @@ pub(super) fn complete_commands_bytes(word: &[u8]) -> CompletionResponse {
                 let Some(name) = os_bytes(&os_name) else {
                     continue;
                 };
-                if name.starts_with(word) && is_executable_file(&entry.path()) {
+                if name.starts_with(word) && is_executable_file(&entry.path(), pathext.as_deref()) {
                     candidates.push(CompletionCandidate::plain(name.to_vec()));
                 }
             }

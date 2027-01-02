@@ -51,6 +51,8 @@
 
 ## Completion and large inputs
 
+- Windows command completion filters `PATH` entries by `PATHEXT` instead of
+  treating every regular file as executable.
 - Completion handles long shared prefixes with less work, checks only
   matching `PATH` entries for executability, reuses file metadata during
   filename coloring, and avoids extra filesystem calls when directory-entry

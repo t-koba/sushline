@@ -503,7 +503,7 @@ fn annotated_symlink_targets_use_measured_default_colors() {
 fn filesystem_symlink_target_colors_require_a_measured_target_class() {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::{FileTypeExt, PermissionsExt, symlink};
+    use std::os::unix::fs::{FileTypeExt, symlink};
     use std::os::unix::net::UnixListener;
     use std::path::Path;
 
@@ -516,11 +516,7 @@ fn filesystem_symlink_target_colors_require_a_measured_target_class() {
         ("setgid-exec", 0o2755),
         ("both-exec", 0o6755),
     ] {
-        let path = dir.path().join(name);
-        fs::write(&path, b"").unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
-        let actual = fs::metadata(&path).unwrap().permissions().mode() & 0o7777;
-        assert_eq!(actual, mode, "{name} lost its mode");
+        file_with_mode(dir.path(), name, mode);
     }
     let fifo = dir.path().join("fifo");
     let fifo_c = CString::new(fifo.as_os_str().as_bytes()).unwrap();
@@ -528,9 +524,7 @@ fn filesystem_symlink_target_colors_require_a_measured_target_class() {
     // mode is a valid permission mask; the FIFO is removed with the tempdir.
     assert_eq!(unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) }, 0);
     let _socket = UnixListener::bind(dir.path().join("socket")).unwrap();
-    let sticky_dir = dir.path().join("sticky-dir");
-    fs::create_dir(&sticky_dir).unwrap();
-    fs::set_permissions(&sticky_dir, fs::Permissions::from_mode(0o1777)).unwrap();
+    dir_with_mode(dir.path(), "sticky-dir", 0o1777);
     symlink("dir", dir.path().join("match-plain-dir")).unwrap();
     symlink("sticky-dir", dir.path().join("match-sticky-dir")).unwrap();
     symlink("setuid-exec", dir.path().join("match-setuid-exec")).unwrap();
@@ -1008,8 +1002,6 @@ fn executable_files_use_measured_setuid_and_setgid_classes() {
 #[cfg(unix)]
 #[test]
 fn executable_files_fall_back_without_setuid_setgid_class() {
-    use std::os::unix::fs::PermissionsExt;
-
     // Measured GNU Readline 8.3 p6 fallbacks for the same four
     // executable modes: absent `su`/`sg` keeps `37;41`/`30;43`,
     // explicit-empty or reset-valued `su`/`sg` falls through to the next
@@ -1021,17 +1013,8 @@ fn executable_files_fall_back_without_setuid_setgid_class() {
         ("match-setgid", 0o2755),
         ("match-both", 0o6755),
     ];
-    for (name, mode) in fixtures {
-        let path = dir.path().join(name);
-        fs::write(&path, b"").expect("write fallback fixture");
-        fs::set_permissions(&path, fs::Permissions::from_mode(mode))
-            .expect("chmod fallback fixture");
-        let actual = fs::metadata(&path)
-            .expect("stat fallback fixture")
-            .permissions()
-            .mode()
-            & 0o7777;
-        assert_eq!(actual, mode, "{name} lost its mode");
+    for &(name, mode) in &fixtures {
+        file_with_mode(dir.path(), name, mode);
     }
     let cases: [(&str, [&str; 4]); 5] = [
         ("ex=32", ["32", "37;41", "30;43", "37;41"]),
@@ -1125,7 +1108,7 @@ fn ls_color_malformed_spec_disables_all_coloring() {
 #[cfg(unix)]
 #[test]
 fn executable_su_sg_inactive_colors_fall_through_to_suffix() {
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::fs::symlink;
 
     let dir = tempfile::tempdir().expect("temp dir");
     for (name, mode) in [
@@ -1134,18 +1117,7 @@ fn executable_su_sg_inactive_colors_fall_through_to_suffix() {
         ("match-sg.txt", 0o2755),
         ("match.txt", 0o644),
     ] {
-        let path = dir.path().join(name);
-        fs::write(&path, b"").expect("write fixture");
-        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).expect("chmod fixture");
-        assert_eq!(
-            fs::metadata(&path)
-                .expect("stat fixture")
-                .permissions()
-                .mode()
-                & 0o7777,
-            mode,
-            "{name} lost its mode"
-        );
+        file_with_mode(dir.path(), name, mode);
     }
     symlink("match-exec.txt", dir.path().join("match-lex.txt")).expect("link fixture");
     let replacement =
@@ -1402,18 +1374,10 @@ fn hardlinked_regular_files_use_measured_mh_fallback_and_precedence() {
 fn hardlinked_executable_files_keep_ex_class() {
     // Measured GNU Readline 8.3 p6 with `LS_COLORS='ex=32:mh=31'`: both
     // hard-linked and single-link executables stay `ex` with `*`.
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = tempfile::tempdir().expect("temp dir");
-    let hard = dir.path().join("match-hard");
-    let single = dir.path().join("match-single");
-    fs::write(&hard, b"").expect("write hard-link fixture");
-    fs::write(&single, b"").expect("write single-link fixture");
+    let hard = file_with_mode(dir.path(), "match-hard", 0o755);
+    file_with_mode(dir.path(), "match-single", 0o755);
     fs::hard_link(&hard, dir.path().join("anchor-hard")).expect("link fixture");
-    for path in [&hard, &single] {
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755))
-            .expect("chmod executable fixture");
-    }
     let spec = "ex=32:mh=31";
     for name in ["match-hard", "match-single"] {
         let path = dir.path().join(name);
@@ -1454,7 +1418,7 @@ fn multihardlink_visible_links_use_mh_for_regular_file_targets() {
     // reaches the regular-file stage (plain `fi`, or an inactive
     // `ex` class). Directory, executable, FIFO, and orphan targets keep
     // their target class, and a single-link visible link keeps `fi`.
-    use std::os::unix::{fs::PermissionsExt, fs::symlink};
+    use std::os::unix::fs::symlink;
 
     let dir = tempfile::tempdir().expect("temp dir");
     let hard = dir.path().join("match-hard");
@@ -1462,10 +1426,7 @@ fn multihardlink_visible_links_use_mh_for_regular_file_targets() {
     fs::write(&hard, b"").expect("write hard-link target");
     fs::write(&single, b"").expect("write single-link target");
     fs::hard_link(&hard, dir.path().join("anchor-hard")).expect("link target");
-    let executable = dir.path().join("match-exec");
-    fs::write(&executable, b"").expect("write executable target");
-    fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))
-        .expect("chmod executable target");
+    file_with_mode(dir.path(), "match-exec", 0o755);
     symlink("match-single", dir.path().join("match-hlsl")).expect("link hard-linked symlink");
     symlink("match-hard", dir.path().join("match-tgthard")).expect("link symlink to hard target");
     symlink("match-exec", dir.path().join("match-tgtexec")).expect("link symlink to exec target");

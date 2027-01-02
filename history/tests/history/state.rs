@@ -1596,6 +1596,38 @@ fn cursor_snapshot_restores_saved_edit_and_tracks_front_trims() {
 }
 
 #[test]
+fn cursor_snapshot_after_saved_entry_removal_returns_to_end() {
+    let mut history = History::new();
+    for line in ["first", "second", "third"] {
+        history.push(line);
+    }
+    history.reset_cursor();
+    assert_eq!(
+        history.navigate_bytes(HistoryDirection::Previous, b"draft".to_vec()),
+        Some(b"third".to_vec())
+    );
+    assert_eq!(
+        history.navigate_bytes(HistoryDirection::Previous, b"third".to_vec()),
+        Some(b"second".to_vec())
+    );
+    let state = history.cursor_state();
+
+    assert_eq!(history.remove(1).unwrap().line_bytes, b"second");
+    assert_eq!(history.restore_cursor_state(state), 0);
+
+    assert_eq!(history.where_history(), history.len());
+    assert!(history.current_history().is_none());
+    assert_eq!(
+        history.navigate_bytes(HistoryDirection::Previous, Vec::new()),
+        Some(b"third".to_vec())
+    );
+    assert_eq!(
+        history.navigate_bytes(HistoryDirection::Next, b"third".to_vec()),
+        Some(b"draft".to_vec())
+    );
+}
+
+#[test]
 fn cursor_snapshot_after_clear_does_not_point_into_reloaded_entries() {
     let mut history = History::new();
     history.push("old");

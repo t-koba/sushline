@@ -83,8 +83,8 @@ pub trait HistoryBackend {
 
     /// Restore the saved position and draft without reverting entries. Account
     /// for front trims and return their count since the snapshot so the editor
-    /// can translate its cached indexes. A saved end position, a removed
-    /// entry, or a clear restores to the current end.
+    /// can translate its cached indexes. A saved end position, any explicit
+    /// entry removal, or a clear restores to the current end.
     fn restore_cursor_state(&mut self, state: HistoryCursorState) -> usize;
 
     /// Move one entry backward or forward. Leaving the unsaved line backward

@@ -92,7 +92,9 @@ Readline invisible markers in a single-byte locale, Sushline clears and redraws 
 a GNU Readline 8.3-p6 redisplay defect that can leave prompt escape-sequence bytes visible. The paired PTY regression
 is in `readline/tests/oracle/display.rs`.
 `HistoryBackend` is a synchronous, byte-oriented embedding contract; persistence remains the host's
-responsibility when using a custom backend.
+responsibility when using a custom backend. Cursor snapshots translate front trims and preserve the draft; after
+an explicit entry removal or a clear, restoring a snapshot returns the cursor to the current end rather than
+selecting a different entry at the saved numeric position.
 
 The built-in `History` owns entries, cursor state, stifling, timestamps, and multiline metadata. It supports
 full and ranged reads, writes, appends, and truncation, with configurable timestamp recognition and multiline

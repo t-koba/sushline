@@ -60,7 +60,8 @@
   history, and reverting a joined range import no longer duplicates
   continuations.
   Locked append/truncate operations recheck their target; Unix appends honor
-  umask and preserve existing permissions.
+  umask and preserve existing permissions. Cursor snapshots return to the end
+  after explicit entry removal while preserving the saved draft.
 
 ## Completion and large inputs
 

@@ -444,6 +444,9 @@ pub struct HistoryCursorState {
     pub front_trims: usize,
     /// Generation changed by clearing history, so old indexes are not reused.
     pub clear_generation: usize,
+    /// Cumulative explicit entry removals. A changed count invalidates the
+    /// saved position and restores it to the current end.
+    pub entry_removals: usize,
     /// Original draft bytes saved on entering history.
     pub current_edit: Vec<u8>,
     /// Whether a trim left a draft pending restoration at the unsaved line.
@@ -488,6 +491,7 @@ pub struct History {
     pending_edit_restore: bool,
     front_trims: usize,
     clear_generation: usize,
+    entry_removals: usize,
     multiline_entries: i64,
     comment_char: u8,
     write_timestamps: bool,
@@ -507,6 +511,7 @@ impl Default for History {
             pending_edit_restore: false,
             front_trims: 0,
             clear_generation: 0,
+            entry_removals: 0,
             multiline_entries: 0,
             comment_char: DEFAULT_TIMESTAMP_MARKER,
             write_timestamps: false,
@@ -679,6 +684,7 @@ impl History {
             length: self.entries.len(),
             front_trims: self.front_trims,
             clear_generation: self.clear_generation,
+            entry_removals: self.entry_removals,
             current_edit: self.current_edit.clone(),
             pending_edit_restore: self.pending_edit_restore,
         }
@@ -690,15 +696,16 @@ impl History {
     pub fn restore_cursor_state(&mut self, state: HistoryCursorState) -> usize {
         let removed = self.front_trims.saturating_sub(state.front_trims);
         let reset = self.clear_generation != state.clear_generation;
-        let position = if reset || state.position == state.length || removed > state.position {
+        let entry_removed = self.entry_removals != state.entry_removals;
+        let invalidated = reset || entry_removed || removed > state.position;
+        let position = if invalidated || state.position == state.length {
             self.entries.len()
         } else {
             state.position - removed
         };
         self.cursor = (position != self.entries.len()).then_some(position);
         self.current_edit = state.current_edit;
-        self.pending_edit_restore =
-            state.pending_edit_restore || (reset || removed > state.position);
+        self.pending_edit_restore = state.pending_edit_restore || invalidated;
         removed
     }
 
@@ -733,6 +740,7 @@ impl History {
         }
         let position = self.where_history();
         let removed = self.entries.remove(index)?;
+        self.entry_removals = self.entry_removals.saturating_add(1);
         if index == 0 {
             self.front_trims = self.front_trims.saturating_add(1);
         }

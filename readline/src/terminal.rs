@@ -19,20 +19,14 @@ use std::io::IsTerminal;
 #[cfg(not(windows))]
 use std::io::Stdout;
 use std::io::{self, Write};
-#[cfg(unix)]
-use std::os::fd::AsRawFd;
-#[cfg(unix)]
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::time::Duration;
-#[cfg(unix)]
-use std::time::Instant;
 
 pub(crate) mod escape;
 mod terminfo;
+#[cfg(unix)]
+mod unix;
 #[cfg(windows)]
 mod windows;
-#[cfg(unix)]
-use terminfo::terminfo_meta_key_sequence;
 pub(crate) use terminfo::{DefaultCapabilities, default_capabilities};
 use terminfo::{terminfo_keypad_sequence, terminfo_sequence};
 
@@ -407,11 +401,11 @@ pub struct Terminal {
     pending: Vec<u8>,
     /// Signals collected when this terminal temporarily releases raw mode.
     #[cfg(unix)]
-    pending_signals: [bool; READLINE_SIGNALS.len()],
+    pending_signals: [bool; unix::READLINE_SIGNAL_COUNT],
     /// Signal deliveries that must retain ownership until the saved action is
     /// invoked and the editor acknowledges the event.
     #[cfg(unix)]
-    in_flight_signals: [bool; READLINE_SIGNALS.len()],
+    in_flight_signals: [bool; unix::READLINE_SIGNAL_COUNT],
     /// A resize caught before temporary restoration belongs to this terminal.
     #[cfg(unix)]
     pending_sigwinch: bool,
@@ -459,9 +453,9 @@ impl Terminal {
             #[cfg(unix)]
             pending: Vec::new(),
             #[cfg(unix)]
-            pending_signals: [false; READLINE_SIGNALS.len()],
+            pending_signals: [false; unix::READLINE_SIGNAL_COUNT],
             #[cfg(unix)]
-            in_flight_signals: [false; READLINE_SIGNALS.len()],
+            in_flight_signals: [false; unix::READLINE_SIGNAL_COUNT],
             #[cfg(unix)]
             pending_sigwinch: false,
             #[cfg(unix)]
@@ -571,69 +565,10 @@ impl Default for Terminal {
 impl Drop for Terminal {
     fn drop(&mut self) {
         #[cfg(unix)]
-        {
-            let _ = self.set_meta_key_enabled(false);
-            let restored = if self.raw {
-                // A live owner can retry a failed restore, but destruction cannot.
-                // Release the process-global lease and handlers even when the
-                // terminal itself could not be restored.
-                if self.restore_mode().is_err() {
-                    self.release_raw_lease(false);
-                    false
-                } else {
-                    true
-                }
-            } else {
-                true
-            };
-            if restored {
-                let _ = self.redeliver_pending_signals();
-            }
-        }
+        unix::drop_terminal(self);
         #[cfg(not(unix))]
         {
             let _ = self.restore_mode();
-        }
-    }
-}
-
-impl Terminal {
-    #[cfg(unix)]
-    fn take_pending_signal(&mut self) -> Option<libc::c_int> {
-        for (index, signal) in READLINE_SIGNALS.iter().copied().enumerate() {
-            if !self.in_flight_signals[index] && std::mem::take(&mut self.pending_signals[index]) {
-                self.in_flight_signals[index] = true;
-                return Some(signal);
-            }
-        }
-        None
-    }
-
-    #[cfg(unix)]
-    fn release_raw_lease(&mut self, preserve_pending: bool) {
-        if !self.lease_held {
-            return;
-        }
-        restore_signal_handlers();
-        // Keep every distinct signal with this terminal before deciding
-        // whether the process-wide lease can be released. A continuing read
-        // can report them after re-entry; final cleanup can re-deliver them.
-        for (pending, received) in self
-            .pending_signals
-            .iter_mut()
-            .zip(READLINE_SIGNALS_RECEIVED.iter())
-        {
-            *pending |= received.swap(false, Ordering::SeqCst);
-        }
-        self.pending_sigwinch |= SIGWINCH_RECEIVED.swap(false, Ordering::SeqCst);
-        self.raw = false;
-        let has_pending_signal = self.caught_sigint
-            || self.pending_signals.iter().any(|pending| *pending)
-            || self.in_flight_signals.iter().any(|in_flight| *in_flight)
-            || self.in_flight_sigwinch;
-        if !preserve_pending || !has_pending_signal {
-            self.lease_held = false;
-            RAW_TERMINAL_ACTIVE.store(false, Ordering::SeqCst);
         }
     }
 }
@@ -677,49 +612,7 @@ impl TerminalIo for Terminal {
         }
         #[cfg(unix)]
         {
-            // A non-terminal input stream has no line discipline to change and
-            // delivers no terminal-generated signals. Read its bytes as they
-            // come and let the editor's normal key processing decide their
-            // meaning, as GNU Readline does when its input stream is not a tty.
-            if !self.input_is_terminal {
-                return Ok(());
-            }
-            let acquired_lease = if self.lease_held {
-                false
-            } else if RAW_TERMINAL_ACTIVE
-                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-                .is_ok()
-            {
-                self.lease_held = true;
-                true
-            } else {
-                return Err(io::Error::new(
-                    io::ErrorKind::WouldBlock,
-                    "another built-in terminal already holds raw mode or pending signals",
-                ));
-            };
-            // Acquire terminal state before installing process-global handlers
-            // so a failed first entry (for example ENOTTY on non-TTY stdin)
-            // releases its lease. A terminal that retains pending signals keeps
-            // its existing lease across a failed re-entry until cleanup drains it.
-            if let Err(error) = enable_readline_mode(
-                &mut self.saved_termios,
-                self.input_meta_enabled,
-                self.catch_signals || self.catch_sigwinch,
-            ) {
-                if acquired_lease {
-                    self.lease_held = false;
-                    RAW_TERMINAL_ACTIVE.store(false, Ordering::SeqCst);
-                }
-                return Err(error);
-            }
-            if acquired_lease {
-                self.caught_sigint = false;
-            }
-            self.caller_sigint_handler =
-                install_signal_handlers(self.catch_signals, self.catch_sigwinch);
-            self.raw = true;
-            Ok(())
+            unix::enter_raw_mode(self)
         }
         #[cfg(windows)]
         {
@@ -734,81 +627,50 @@ impl TerminalIo for Terminal {
     }
 
     fn restore_mode(&mut self) -> io::Result<()> {
-        if self.raw {
-            #[cfg(unix)]
-            {
-                let result = restore_readline_mode(&mut self.saved_termios);
-                if result.is_ok() {
-                    self.release_raw_lease(true);
-                }
-                return result;
-            }
-            #[cfg(windows)]
-            {
+        #[cfg(unix)]
+        {
+            unix::restore_mode(self)
+        }
+        #[cfg(windows)]
+        {
+            if self.raw {
                 let result = self.console.restore();
                 self.raw = self.console.active();
                 result?;
             }
-            #[cfg(not(any(unix, windows)))]
-            {
-                return Err(unsupported_terminal_io());
+            Ok(())
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            if self.raw {
+                Err(unsupported_terminal_io())
+            } else {
+                Ok(())
             }
         }
-        Ok(())
     }
 
     fn reraise_caught_sigint(&mut self) -> io::Result<()> {
         #[cfg(unix)]
-        if !self.raw {
-            self.caught_sigint |= std::mem::take(&mut self.pending_signals[SIGINT_SIGNAL_INDEX]);
-            if !std::mem::take(&mut self.caught_sigint) {
-                return Ok(());
-            }
-            self.in_flight_signals[SIGINT_SIGNAL_INDEX] = false;
-            let mut redeliver = self.caller_sigint_handler;
-            if self.reraise_sigint_default && !redeliver {
-                let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
-                if unsafe { libc::sigaction(libc::SIGINT, std::ptr::null(), &mut action) } != 0 {
-                    return Err(io::Error::last_os_error());
-                }
-                redeliver = action.sa_sigaction == libc::SIG_DFL;
-            }
-            // Raise only after terminal mode and dispositions have been restored,
-            // never from handle_readline_signal itself.
-            if redeliver && unsafe { libc::raise(libc::SIGINT) } != 0 {
-                return Err(io::Error::last_os_error());
-            }
+        {
+            unix::reraise_caught_sigint(self)
         }
-        Ok(())
+        #[cfg(not(unix))]
+        {
+            Ok(())
+        }
     }
 
     fn prepare_signal_redelivery(&mut self, signal: i32) {
         #[cfg(unix)]
-        {
-            if let Some(index) = READLINE_SIGNALS
-                .iter()
-                .position(|&handled| handled == signal)
-            {
-                self.in_flight_signals[index] = true;
-            } else if signal == libc::SIGWINCH {
-                self.in_flight_sigwinch = true;
-            }
-        }
+        unix::prepare_signal_redelivery(self, signal);
         #[cfg(not(unix))]
         let _ = signal;
     }
 
     fn acknowledge_signal(&mut self, signal: i32) {
         #[cfg(unix)]
-        if let Some(index) = READLINE_SIGNALS
-            .iter()
-            .position(|&handled| handled == signal)
-        {
-            self.pending_signals[index] = false;
-            self.in_flight_signals[index] = false;
-        } else if signal == libc::SIGWINCH {
-            self.in_flight_sigwinch = false;
-        }
+        unix::acknowledge_signal(self, signal);
         #[cfg(not(unix))]
         let _ = signal;
     }
@@ -816,39 +678,7 @@ impl TerminalIo for Terminal {
     fn redeliver_pending_signals(&mut self) -> io::Result<()> {
         #[cfg(unix)]
         {
-            if self.raw {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "cannot re-deliver signals while terminal mode is active",
-                ));
-            }
-            let mut first_error = self.reraise_caught_sigint().err();
-            self.pending_sigwinch = false;
-            let redeliver_sigwinch = std::mem::take(&mut self.in_flight_sigwinch);
-            for (index, signal) in READLINE_SIGNALS.iter().copied().enumerate() {
-                if index == SIGINT_SIGNAL_INDEX {
-                    continue;
-                }
-                let pending = std::mem::take(&mut self.pending_signals[index]);
-                let in_flight = std::mem::take(&mut self.in_flight_signals[index]);
-                if !pending && !in_flight {
-                    continue;
-                }
-                if unsafe { libc::raise(signal) } != 0 && first_error.is_none() {
-                    first_error = Some(io::Error::last_os_error());
-                }
-            }
-            if redeliver_sigwinch
-                && unsafe { libc::raise(libc::SIGWINCH) } != 0
-                && first_error.is_none()
-            {
-                first_error = Some(io::Error::last_os_error());
-            }
-            if self.lease_held {
-                self.lease_held = false;
-                RAW_TERMINAL_ACTIVE.store(false, Ordering::SeqCst);
-            }
-            first_error.map_or(Ok(()), Err)
+            unix::redeliver_pending_signals(self)
         }
         #[cfg(not(unix))]
         {
@@ -859,39 +689,8 @@ impl TerminalIo for Terminal {
     fn read_event(&mut self, timeout: Option<Duration>) -> io::Result<TerminalEvent> {
         #[cfg(unix)]
         {
-            if std::mem::take(&mut self.pending_sigwinch) {
-                return current_resize_event(self.display_stream);
-            }
-            if let Some(signal) = self.take_pending_signal() {
-                if signal == libc::SIGINT {
-                    self.caught_sigint = true;
-                }
-                return Ok(TerminalEvent::Signal(signal));
-            }
-            if !self.pending.is_empty() {
-                return Ok(TerminalEvent::Bytes(std::mem::take(&mut self.pending)));
-            }
-            let event = read_raw_event(
-                timeout,
-                &mut self.pending,
-                self.display_stream,
-                self.raw,
-                &self.in_flight_signals,
-            )?;
-            if let TerminalEvent::Signal(signal) = event {
-                if let Some(index) = READLINE_SIGNALS
-                    .iter()
-                    .position(|&handled| handled == signal)
-                {
-                    self.in_flight_signals[index] = true;
-                }
-                if signal == libc::SIGINT {
-                    self.caught_sigint = true;
-                }
-            }
-            Ok(event)
+            unix::read_event(self, timeout)
         }
-
         #[cfg(windows)]
         {
             self.console.read_event(timeout, self.display_stream)
@@ -927,16 +726,9 @@ impl TerminalIo for Terminal {
     }
 
     fn diagnostics_use_terminal(&self) -> bool {
-        // The built-in terminal writes diagnostics to standard error, so
-        // they share its screen exactly when the selected display stream is
-        // the same device.
         #[cfg(unix)]
         {
-            let display_fd = match self.display_stream {
-                DisplayStream::Stdout => libc::STDOUT_FILENO,
-                DisplayStream::Stderr => libc::STDERR_FILENO,
-            };
-            same_device(display_fd, libc::STDERR_FILENO)
+            unix::diagnostics_use_terminal(self.display_stream)
         }
         #[cfg(windows)]
         {
@@ -986,8 +778,14 @@ impl TerminalIo for Terminal {
         {
             self.console.size(self.display_stream)
         }
-        #[cfg(not(windows))]
-        query_terminal_size(self.display_stream)
+        #[cfg(unix)]
+        {
+            unix::query_terminal_size(self.display_stream)
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            query_terminal_size(self.display_stream)
+        }
     }
 
     fn clear_after_cursor(&mut self) -> io::Result<()> {
@@ -1031,13 +829,14 @@ impl TerminalIo for Terminal {
 
     fn set_meta_key_enabled(&mut self, enabled: bool) -> io::Result<()> {
         #[cfg(unix)]
-        if let Some(sequence) = terminfo_meta_key_sequence(self.meta_key_mode_enabled, enabled) {
-            self.write_bytes(&sequence)?;
-            self.meta_key_mode_enabled = enabled;
+        {
+            unix::set_meta_key_enabled(self, enabled)
         }
         #[cfg(not(unix))]
-        let _ = enabled;
-        Ok(())
+        {
+            let _ = enabled;
+            Ok(())
+        }
     }
 
     fn set_application_keypad_enabled(&mut self, enabled: bool) -> io::Result<()> {
@@ -1050,657 +849,8 @@ impl TerminalIo for Terminal {
 
     #[cfg(unix)]
     fn tty_special_bindings(&self) -> Vec<(u8, &'static str)> {
-        tty_special_bindings()
+        unix::tty_special_bindings()
     }
-}
-
-/// Reports whether two file descriptors name the same device and inode.
-///
-/// Two descriptors for the same terminal share its screen, so a diagnostic
-/// written through one of them moves the cursor the other one tracks.
-#[cfg(unix)]
-fn same_device(left: libc::c_int, right: libc::c_int) -> bool {
-    let mut left_stat = std::mem::MaybeUninit::<libc::stat>::uninit();
-    let mut right_stat = std::mem::MaybeUninit::<libc::stat>::uninit();
-    // SAFETY: `fstat` fills the buffer it is given on success, and both
-    // pointers come from initialized `MaybeUninit` storage.
-    let described = unsafe {
-        libc::fstat(left, left_stat.as_mut_ptr()) == 0
-            && libc::fstat(right, right_stat.as_mut_ptr()) == 0
-    };
-    if !described {
-        return false;
-    }
-    // SAFETY: both `fstat` calls reported success, so both buffers hold a
-    // `stat` value.
-    let (left_stat, right_stat) = unsafe { (left_stat.assume_init(), right_stat.assume_init()) };
-    left_stat.st_dev == right_stat.st_dev && left_stat.st_ino == right_stat.st_ino
-}
-
-#[cfg(unix)]
-fn prepare_readline_termios(readline: &mut libc::termios, input_meta_enabled: bool) {
-    // Preserve configured software flow control. When enabled, the line
-    // discipline consumes VSTOP/VSTART instead of dispatching them as editor
-    // keys, matching the tested Bash PTY behavior.
-    // Match GNU prepare_terminal_settings for the translation bits that need
-    // no policy knob: CR/NL translation off unconditionally so RET (CR) stays
-    // distinct from C-J (LF) for isearch dispatch.
-    readline.c_iflag &= !(libc::ICRNL | libc::INLCR);
-    // Match GNU `rltty.c:prepare_terminal_settings` eight-bit preparation:
-    // CS8 always clears inherited strip/parity checking, and CS7 does so when
-    // input-meta is enabled so the kernel cannot strip high bits before the
-    // editor decodes them.
-    let character_size = readline.c_cflag & libc::CSIZE;
-    if character_size == libc::CS8 || (input_meta_enabled && character_size == libc::CS7) {
-        readline.c_iflag &= !(libc::ISTRIP | libc::INPCK);
-    }
-}
-
-#[cfg(unix)]
-fn enable_readline_mode(
-    saved: &mut Option<libc::termios>,
-    input_meta_enabled: bool,
-    catch_any_signal: bool,
-) -> io::Result<()> {
-    let mut termios = std::mem::MaybeUninit::<libc::termios>::uninit();
-    let rc = unsafe { libc::tcgetattr(libc::STDIN_FILENO, termios.as_mut_ptr()) };
-    if rc != 0 {
-        return Err(io::Error::last_os_error());
-    }
-
-    if catch_any_signal {
-        ensure_signal_wake_pipe()?;
-    }
-    let original = unsafe { termios.assume_init() };
-    if saved.is_none() {
-        *saved = Some(original);
-    }
-
-    let mut readline = original;
-    prepare_readline_termios(&mut readline, input_meta_enabled);
-
-    readline.c_lflag &= !(libc::ICANON | libc::ECHO | libc::IEXTEN);
-    readline.c_cc[libc::VMIN] = 1;
-    readline.c_cc[libc::VTIME] = 0;
-
-    let rc = unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &readline) };
-    if rc != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
-fn restore_readline_mode(saved: &mut Option<libc::termios>) -> io::Result<()> {
-    let Some(termios) = saved.as_ref() else {
-        return Ok(());
-    };
-    // Retain the saved snapshot when the restore fails so a later retry can
-    // still restore the original mode instead of falsely succeeding.
-    let rc = unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, termios) };
-    if rc != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    *saved = None;
-    Ok(())
-}
-
-#[cfg(unix)]
-const READLINE_SIGNALS: [libc::c_int; 8] = [
-    libc::SIGINT,
-    libc::SIGQUIT,
-    libc::SIGTERM,
-    libc::SIGHUP,
-    libc::SIGALRM,
-    libc::SIGTSTP,
-    libc::SIGTTIN,
-    libc::SIGTTOU,
-];
-#[cfg(unix)]
-const SIGINT_SIGNAL_INDEX: usize = 0; // SIGINT is first in READLINE_SIGNALS.
-#[cfg(unix)]
-static SIGWINCH_RECEIVED: AtomicBool = AtomicBool::new(false);
-// One slot per signal coalesces repeats without losing distinct signal kinds.
-#[cfg(unix)]
-static READLINE_SIGNALS_RECEIVED: [AtomicBool; READLINE_SIGNALS.len()] =
-    [const { AtomicBool::new(false) }; READLINE_SIGNALS.len()];
-#[cfg(unix)]
-static RAW_TERMINAL_ACTIVE: AtomicBool = AtomicBool::new(false);
-#[cfg(unix)]
-static SIGNAL_HANDLERS_INSTALLED: AtomicBool = AtomicBool::new(false);
-#[cfg(unix)]
-static OLD_SIGWINCH_SAVED: AtomicBool = AtomicBool::new(false);
-#[cfg(unix)]
-static OLD_SIGWINCH_ACTION_VERSION: AtomicUsize = AtomicUsize::new(0);
-#[cfg(unix)]
-static OLD_SIGWINCH_HANDLER: AtomicUsize = AtomicUsize::new(0);
-#[cfg(unix)]
-static OLD_SIGWINCH_FLAGS: AtomicI32 = AtomicI32::new(0);
-#[cfg(unix)]
-static mut OLD_SIGWINCH_ACTION: std::mem::MaybeUninit<libc::sigaction> =
-    std::mem::MaybeUninit::uninit();
-#[cfg(unix)]
-static mut OLD_SIGNAL_ACTIONS: [std::mem::MaybeUninit<libc::sigaction>; READLINE_SIGNALS.len()] =
-    [std::mem::MaybeUninit::uninit(); READLINE_SIGNALS.len()];
-#[cfg(unix)]
-static OLD_SIGNAL_ACTION_SAVED: [AtomicBool; READLINE_SIGNALS.len()] =
-    [const { AtomicBool::new(false) }; READLINE_SIGNALS.len()];
-#[cfg(unix)]
-static SIGNAL_WAKE_READ_FD: AtomicI32 = AtomicI32::new(-1);
-#[cfg(unix)]
-static SIGNAL_WAKE_WRITE_FD: AtomicI32 = AtomicI32::new(-1);
-
-/// The raw-mode lease serializes creation before any handler is installed.
-/// Keep both ends for the process lifetime: a handler on another thread may
-/// still be writing after restoration, so neither descriptor can be reused.
-#[cfg(unix)]
-fn ensure_signal_wake_pipe() -> io::Result<()> {
-    use std::os::fd::{AsRawFd, IntoRawFd};
-
-    if SIGNAL_WAKE_WRITE_FD.load(Ordering::SeqCst) >= 0 {
-        return Ok(());
-    }
-    let (reader, writer) = io::pipe()?;
-    for fd in [reader.as_raw_fd(), writer.as_raw_fd()] {
-        unsafe {
-            let flags = libc::fcntl(fd, libc::F_GETFL);
-            if flags < 0
-                || libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) < 0
-                || libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) < 0
-            {
-                return Err(io::Error::last_os_error());
-            }
-        }
-    }
-    SIGNAL_WAKE_READ_FD.store(reader.into_raw_fd(), Ordering::SeqCst);
-    SIGNAL_WAKE_WRITE_FD.store(writer.into_raw_fd(), Ordering::SeqCst);
-    Ok(())
-}
-
-/// Async-signal-safe wake notification for the installed handlers.
-///
-/// A full pipe already wakes the reader, so write errors are ignored. Only
-/// `write` and atomic loads are used here.
-#[cfg(unix)]
-fn notify_signal_wake() {
-    let fd = SIGNAL_WAKE_WRITE_FD.load(Ordering::SeqCst);
-    if fd < 0 {
-        return;
-    }
-    unsafe {
-        let byte: u8 = 1;
-        let _ = libc::write(fd, &byte as *const u8 as *const libc::c_void, 1);
-    }
-}
-
-/// Drains stale wake bytes without blocking.
-///
-/// The pending-signal atomics remain the source of truth; the pipe only
-/// wakes `poll`. Draining is safe at any point: a signal arriving around the
-/// drain leaves its flag set for the next pending check.
-#[cfg(unix)]
-fn drain_signal_wake() {
-    let fd = SIGNAL_WAKE_READ_FD.load(Ordering::SeqCst);
-    if fd < 0 {
-        return;
-    }
-    let mut buf = [0u8; 64];
-    loop {
-        let read = unsafe { libc::read(fd, buf.as_mut_ptr().cast::<libc::c_void>(), buf.len()) };
-        if read <= 0 {
-            break;
-        }
-    }
-}
-
-#[cfg(unix)]
-fn publish_sigwinch_action(action: &libc::sigaction) {
-    // Only the callback pointer and flags are read by the asynchronous handler.
-    // Publish those fields atomically; retain the full action for restoration
-    // on the ordinary thread only.
-    OLD_SIGWINCH_ACTION_VERSION.fetch_add(1, Ordering::SeqCst);
-    OLD_SIGWINCH_HANDLER.store(action.sa_sigaction, Ordering::SeqCst);
-    OLD_SIGWINCH_FLAGS.store(action.sa_flags, Ordering::SeqCst);
-    OLD_SIGWINCH_ACTION_VERSION.fetch_add(1, Ordering::SeqCst);
-}
-
-#[cfg(unix)]
-fn load_sigwinch_handler() -> Option<(usize, libc::c_int)> {
-    let before = OLD_SIGWINCH_ACTION_VERSION.load(Ordering::SeqCst);
-    if before & 1 != 0 {
-        return None;
-    }
-    let handler = OLD_SIGWINCH_HANDLER.load(Ordering::SeqCst);
-    let flags = OLD_SIGWINCH_FLAGS.load(Ordering::SeqCst);
-    (OLD_SIGWINCH_ACTION_VERSION.load(Ordering::SeqCst) == before).then_some((handler, flags))
-}
-
-#[cfg(unix)]
-fn same_sigwinch_callback_action(first: &libc::sigaction, second: &libc::sigaction) -> bool {
-    first.sa_sigaction == second.sa_sigaction && first.sa_flags == second.sa_flags
-}
-
-#[cfg(unix)]
-extern "C" fn handle_sigwinch_siginfo(
-    signal: libc::c_int,
-    info: *mut libc::siginfo_t,
-    context: *mut libc::c_void,
-) {
-    SIGWINCH_RECEIVED.store(true, Ordering::SeqCst);
-    notify_signal_wake();
-    if OLD_SIGWINCH_SAVED.load(Ordering::SeqCst)
-        && let Some((handler, flags)) = load_sigwinch_handler()
-    {
-        unsafe { call_saved_signal_action(signal, handler, flags, info, context) };
-    }
-}
-
-#[cfg(unix)]
-unsafe fn call_saved_signal_action(
-    signal: libc::c_int,
-    handler: usize,
-    flags: libc::c_int,
-    info: *mut libc::siginfo_t,
-    context: *mut libc::c_void,
-) {
-    if handler == libc::SIG_DFL || handler == libc::SIG_IGN || handler == 0 {
-        return;
-    }
-    if flags & libc::SA_SIGINFO != 0 {
-        let callback: extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut libc::c_void) =
-            unsafe { std::mem::transmute(handler) };
-        callback(signal, info, context);
-    } else {
-        let callback: extern "C" fn(libc::c_int) = unsafe { std::mem::transmute(handler) };
-        callback(signal);
-    }
-}
-
-#[cfg(unix)]
-extern "C" fn handle_readline_signal(signal: libc::c_int) {
-    for (index, handled_signal) in READLINE_SIGNALS.iter().copied().enumerate() {
-        if handled_signal == signal {
-            READLINE_SIGNALS_RECEIVED[index].store(true, Ordering::SeqCst);
-            break;
-        }
-    }
-    notify_signal_wake();
-}
-
-#[cfg(unix)]
-fn install_signal_handlers(catch_signals: bool, catch_sigwinch: bool) -> bool {
-    if !catch_signals && !catch_sigwinch {
-        return false;
-    }
-    // One process-global install state covers both groups. Restoration uses
-    // the saved-action flags, not policy that may have changed since entry.
-    if SIGNAL_HANDLERS_INSTALLED.swap(true, Ordering::SeqCst) {
-        return false;
-    }
-    let mut caller_sigint_handler = false;
-    unsafe {
-        if catch_sigwinch {
-            let mut previous_action: libc::sigaction = std::mem::zeroed();
-            if libc::sigaction(libc::SIGWINCH, std::ptr::null(), &mut previous_action) == 0
-                && previous_action.sa_sigaction != libc::SIG_IGN
-            {
-                // Publish before installing the wrapper, so a signal delivered
-                // immediately after sigaction cannot observe an uninitialized
-                // saved action.
-                publish_sigwinch_action(&previous_action);
-                OLD_SIGWINCH_SAVED.store(true, Ordering::SeqCst);
-                let mut action: libc::sigaction = std::mem::zeroed();
-                action.sa_sigaction = handle_sigwinch_siginfo as *const () as usize;
-                // Let the kernel apply the saved handler's mask on entry, so
-                // the chained callback needs no mutable mask snapshot.
-                action.sa_mask = previous_action.sa_mask;
-                action.sa_flags = libc::SA_SIGINFO;
-                let mut old_action: libc::sigaction = std::mem::zeroed();
-                if libc::sigaction(libc::SIGWINCH, &action, &mut old_action) == 0 {
-                    if old_action.sa_sigaction == libc::SIG_IGN {
-                        // Preserve an embedder disposition changed concurrently
-                        // with installation, including an ignored disposition.
-                        libc::sigaction(libc::SIGWINCH, &old_action, std::ptr::null_mut());
-                        OLD_SIGWINCH_SAVED.store(false, Ordering::SeqCst);
-                    } else {
-                        std::ptr::addr_of_mut!(OLD_SIGWINCH_ACTION)
-                            .write(std::mem::MaybeUninit::new(old_action));
-                        if !same_sigwinch_callback_action(&previous_action, &old_action) {
-                            publish_sigwinch_action(&old_action);
-                        }
-                    }
-                } else {
-                    OLD_SIGWINCH_SAVED.store(false, Ordering::SeqCst);
-                }
-            }
-        }
-        if !catch_signals {
-            return false;
-        }
-        for (idx, signal) in READLINE_SIGNALS.iter().copied().enumerate() {
-            let mut action: libc::sigaction = std::mem::zeroed();
-            action.sa_sigaction = handle_readline_signal as *const () as usize;
-            libc::sigemptyset(&mut action.sa_mask);
-            action.sa_flags = 0;
-            let mut old_action: libc::sigaction = std::mem::zeroed();
-            if libc::sigaction(signal, &action, &mut old_action) == 0 {
-                if old_action.sa_sigaction == libc::SIG_IGN {
-                    libc::sigaction(signal, &old_action, std::ptr::null_mut());
-                } else {
-                    if signal == libc::SIGINT {
-                        caller_sigint_handler = old_action.sa_sigaction != libc::SIG_DFL
-                            && old_action.sa_sigaction != 0;
-                    }
-                    OLD_SIGNAL_ACTIONS[idx].write(old_action);
-                    OLD_SIGNAL_ACTION_SAVED[idx].store(true, Ordering::SeqCst);
-                }
-            }
-        }
-    }
-    caller_sigint_handler
-}
-
-#[cfg(unix)]
-fn restore_signal_handlers() {
-    if !SIGNAL_HANDLERS_INSTALLED.swap(false, Ordering::SeqCst) {
-        return;
-    }
-    unsafe {
-        if OLD_SIGWINCH_SAVED.swap(false, Ordering::SeqCst) {
-            let old_action = std::ptr::addr_of!(OLD_SIGWINCH_ACTION).cast::<libc::sigaction>();
-            libc::sigaction(libc::SIGWINCH, old_action, std::ptr::null_mut());
-        }
-        for (idx, signal) in READLINE_SIGNALS.iter().copied().enumerate() {
-            if OLD_SIGNAL_ACTION_SAVED[idx].swap(false, Ordering::SeqCst) {
-                let old_action = OLD_SIGNAL_ACTIONS[idx].as_ptr();
-                libc::sigaction(signal, old_action, std::ptr::null_mut());
-            }
-        }
-    }
-}
-
-#[cfg(unix)]
-fn tty_special_bindings() -> Vec<(u8, &'static str)> {
-    let mut termios = std::mem::MaybeUninit::<libc::termios>::uninit();
-    let rc = unsafe { libc::tcgetattr(libc::STDIN_FILENO, termios.as_mut_ptr()) };
-    if rc != 0 {
-        return Vec::new();
-    }
-    let termios = unsafe { termios.assume_init() };
-    let mut bindings = Vec::new();
-    push_tty_binding(
-        &mut bindings,
-        termios.c_cc[libc::VERASE],
-        "backward-delete-char",
-    );
-    push_tty_binding(
-        &mut bindings,
-        termios.c_cc[libc::VKILL],
-        "unix-line-discard",
-    );
-    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
-    push_tty_binding(
-        &mut bindings,
-        termios.c_cc[libc::VWERASE],
-        "unix-word-rubout",
-    );
-    push_tty_binding(&mut bindings, termios.c_cc[libc::VEOF], "end-of-file");
-    push_tty_binding(&mut bindings, termios.c_cc[libc::VINTR], "abort");
-    bindings
-}
-
-/// Rounds `poll`'s millisecond timeout up and caps its integer range. The
-/// caller rechecks the original deadline after each capped wait.
-#[cfg(unix)]
-fn poll_timeout_millis(timeout: Option<Duration>) -> i32 {
-    timeout.map_or(-1, |duration| {
-        let millis = duration.as_nanos().saturating_add(999_999) / 1_000_000;
-        millis.min(i32::MAX as u128) as i32
-    })
-}
-
-/// Polls until input is ready or the original finite deadline expires.
-/// The injected clock and poll make capped-wait rechecks deterministic to test.
-#[cfg(unix)]
-fn poll_for_input(
-    timeout: Option<Duration>,
-    mut elapsed: impl FnMut() -> Duration,
-    mut poll: impl FnMut(i32) -> i32,
-    mut pending_event: impl FnMut() -> io::Result<Option<TerminalEvent>>,
-) -> io::Result<Option<TerminalEvent>> {
-    loop {
-        if let Some(event) = pending_event()? {
-            return Ok(Some(event));
-        }
-        let remaining = timeout.map(|duration| duration.saturating_sub(elapsed()));
-        let ready = poll(poll_timeout_millis(remaining));
-        if ready < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        if ready == 0 {
-            if timeout.is_some_and(|duration| elapsed() >= duration) {
-                if let Some(event) = pending_event()? {
-                    return Ok(Some(event));
-                }
-                return Ok(Some(TerminalEvent::Timeout));
-            }
-            continue;
-        }
-        return Ok(None);
-    }
-}
-
-/// Reads the available input as one batch.
-///
-/// GNU Readline reads the input that is available, processes it character by
-/// character, and redisplays once, so a pasted or piped line scrolls like
-/// GNU's batch and not like bytewise input. The batch is the input the
-/// terminal holds: the read continues while the terminal still has bytes, and
-/// a short read ends the batch. The read never waits for input the terminal
-/// does not hold.
-///
-/// A signal that arrives with the input is reported before the data, like
-/// GNU Readline, which reads one character at a time and sees the signal
-/// first. The data waits in `pending` for the next read.
-#[cfg(unix)]
-fn read_raw_event(
-    timeout: Option<Duration>,
-    pending: &mut Vec<u8>,
-    display_stream: DisplayStream,
-    watch_signals: bool,
-    in_flight_signals: &[bool; READLINE_SIGNALS.len()],
-) -> io::Result<TerminalEvent> {
-    let started = Instant::now();
-    // A terminal that does not own raw mode must not drain another terminal's
-    // process-wide signal wake pipe or flags.
-    let wake_fd = if watch_signals {
-        SIGNAL_WAKE_READ_FD.load(Ordering::SeqCst)
-    } else {
-        -1
-    };
-    let mut fds = [libc::STDIN_FILENO, wake_fd].map(|fd| libc::pollfd {
-        fd,
-        events: libc::POLLIN,
-        revents: 0,
-    });
-    match poll_for_input(
-        timeout,
-        || started.elapsed(),
-        |timeout_ms| {
-            let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, timeout_ms) };
-            // Wake alone means recheck pending flags against the same deadline.
-            if ready > 0 && fds[0].revents == 0 {
-                0
-            } else {
-                ready
-            }
-        },
-        || {
-            if !watch_signals {
-                return Ok(None);
-            }
-            drain_signal_wake();
-            if SIGWINCH_RECEIVED.swap(false, Ordering::SeqCst) {
-                return current_resize_event(display_stream).map(Some);
-            }
-            Ok(pending_signal_event(in_flight_signals))
-        },
-    ) {
-        Ok(Some(event)) => return Ok(event),
-        Ok(None) => {}
-        Err(err) => {
-            if watch_signals
-                && err.kind() != io::ErrorKind::Interrupted
-                && let Some(event) = pending_signal_event(in_flight_signals)
-            {
-                return Ok(event);
-            }
-            return read_error_event(err, display_stream, watch_signals, in_flight_signals);
-        }
-    }
-    let mut buf = Vec::new();
-    let mut chunk = [0u8; 4096];
-    loop {
-        let read = unsafe {
-            libc::read(
-                libc::STDIN_FILENO,
-                chunk.as_mut_ptr().cast::<libc::c_void>(),
-                chunk.len(),
-            )
-        };
-        if read < 0 {
-            let err = io::Error::last_os_error();
-            if err.kind() != io::ErrorKind::Interrupted {
-                return Err(err);
-            }
-            if watch_signals && let Some(event) = pending_signal_event(in_flight_signals) {
-                *pending = buf;
-                return Ok(event);
-            }
-            if buf.is_empty() {
-                return read_error_event(err, display_stream, watch_signals, in_flight_signals);
-            }
-            // The interruption ended the batch; the data is delivered and
-            // the next read reports the interruption.
-            break;
-        }
-        if read == 0 {
-            if buf.is_empty() {
-                return Err(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "terminal input reached EOF",
-                ));
-            }
-            break;
-        }
-        buf.extend_from_slice(&chunk[..read as usize]);
-        if read < chunk.len() as isize {
-            // The terminal holds no more input, so the batch is complete.
-            break;
-        }
-        if !stdin_holds_input() {
-            // The read filled the buffer and the terminal holds no more
-            // input. The batch is the input the terminal already holds,
-            // so the read does not wait for more.
-            break;
-        }
-    }
-    if watch_signals && let Some(event) = pending_signal_event(in_flight_signals) {
-        *pending = buf;
-        return Ok(event);
-    }
-    Ok(TerminalEvent::Bytes(buf))
-}
-
-/// Reports whether the terminal holds input that can be read now.
-///
-/// The batch is the input the terminal already holds, so a read that filled
-/// its buffer ends the batch instead of waiting for more input.
-#[cfg(unix)]
-fn stdin_holds_input() -> bool {
-    let mut pollfd = libc::pollfd {
-        fd: libc::STDIN_FILENO,
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    unsafe { libc::poll(&mut pollfd, 1, 0) > 0 }
-}
-
-#[cfg(unix)]
-fn read_error_event(
-    err: io::Error,
-    display_stream: DisplayStream,
-    watch_signals: bool,
-    in_flight_signals: &[bool; READLINE_SIGNALS.len()],
-) -> io::Result<TerminalEvent> {
-    if err.kind() != io::ErrorKind::Interrupted {
-        return Err(err);
-    }
-    if watch_signals && SIGWINCH_RECEIVED.swap(false, Ordering::SeqCst) {
-        return current_resize_event(display_stream);
-    }
-    if watch_signals && let Some(event) = pending_signal_event(in_flight_signals) {
-        return Ok(event);
-    }
-    // An embedder-owned handler may have interrupted poll/read without
-    // setting our flags. Wake the editor so it rechecks Hooks::check_signals
-    // without treating the interruption as a key-sequence timeout.
-    Ok(TerminalEvent::Wakeup)
-}
-
-#[cfg(unix)]
-fn pending_signal_event(
-    in_flight_signals: &[bool; READLINE_SIGNALS.len()],
-) -> Option<TerminalEvent> {
-    READLINE_SIGNALS
-        .iter()
-        .zip(READLINE_SIGNALS_RECEIVED.iter())
-        .zip(in_flight_signals)
-        .find_map(|((&signal, pending), in_flight)| {
-            (!in_flight)
-                .then(|| pending.swap(false, Ordering::SeqCst))
-                .filter(|received| *received)
-                .map(|_| TerminalEvent::Signal(signal))
-        })
-}
-
-#[cfg(unix)]
-fn current_resize_event(display_stream: DisplayStream) -> io::Result<TerminalEvent> {
-    query_terminal_size(display_stream).map(|size| TerminalEvent::SignalResize {
-        signal: libc::SIGWINCH,
-        size,
-    })
-}
-
-#[cfg(unix)]
-fn query_terminal_size(display_stream: DisplayStream) -> io::Result<TerminalSize> {
-    let display_fd = match display_stream {
-        DisplayStream::Stdout => libc::STDOUT_FILENO,
-        DisplayStream::Stderr => libc::STDERR_FILENO,
-    };
-    if let Ok(size) = query_terminal_size_fd(display_fd) {
-        return Ok(size);
-    }
-    let stdin = io::stdin();
-    if let Ok(size) = query_terminal_size_fd(stdin.as_raw_fd()) {
-        return Ok(size);
-    }
-    let tty = std::fs::OpenOptions::new().read(true).open("/dev/tty")?;
-    query_terminal_size_fd(tty.as_raw_fd())
-}
-
-#[cfg(unix)]
-fn query_terminal_size_fd(fd: std::os::fd::RawFd) -> io::Result<TerminalSize> {
-    let mut winsize = std::mem::MaybeUninit::<libc::winsize>::zeroed();
-    let rc = unsafe { libc::ioctl(fd, libc::TIOCGWINSZ, winsize.as_mut_ptr()) };
-    if rc != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let winsize = unsafe { winsize.assume_init() };
-    Ok(TerminalSize {
-        columns: winsize.ws_col,
-        rows: winsize.ws_row,
-    })
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -1715,205 +865,4 @@ fn unsupported_terminal_io() -> io::Error {
         io::ErrorKind::Unsupported,
         "terminal input is not supported on this platform",
     )
-}
-#[cfg(unix)]
-fn push_tty_binding(
-    bindings: &mut Vec<(u8, &'static str)>,
-    value: libc::cc_t,
-    command: &'static str,
-) {
-    if value != libc::_POSIX_VDISABLE as libc::cc_t {
-        bindings.push((value, command));
-    }
-}
-
-#[cfg(all(test, unix))]
-mod tests {
-    use super::{
-        DisplayStream, READLINE_SIGNALS, SIGWINCH_RECEIVED, TerminalEvent, TerminalSize,
-        poll_for_input, poll_timeout_millis, prepare_readline_termios, read_error_event,
-    };
-    use std::time::Duration;
-
-    const RESIZE_PROBE_ENV: &str = "SUSHLINE_READ_ERROR_RESIZE_PROBE";
-    const RESIZE_ROWS: u16 = 29;
-    const RESIZE_COLUMNS: u16 = 93;
-
-    #[test]
-    fn poll_timeout_rounds_up_and_caps() {
-        assert_eq!(poll_timeout_millis(None), -1);
-        assert_eq!(poll_timeout_millis(Some(Duration::ZERO)), 0);
-        assert_eq!(poll_timeout_millis(Some(Duration::from_nanos(1))), 1);
-        assert_eq!(poll_timeout_millis(Some(Duration::from_micros(999))), 1);
-        assert_eq!(poll_timeout_millis(Some(Duration::from_millis(1))), 1);
-        assert_eq!(poll_timeout_millis(Some(Duration::from_micros(1001))), 2);
-        assert_eq!(
-            poll_timeout_millis(Some(Duration::from_millis(i32::MAX as u64 + 1))),
-            i32::MAX
-        );
-    }
-
-    #[test]
-    fn capped_poll_rechecks_the_original_deadline() {
-        use std::cell::Cell;
-
-        let timeout = Duration::from_secs(50 * 24 * 60 * 60);
-        let capped_poll = Duration::from_millis(i32::MAX as u64);
-        let elapsed = Cell::new(Duration::ZERO);
-        let poll_count = Cell::new(0);
-        let mut poll_timeouts = Vec::new();
-        let event = poll_for_input(
-            Some(timeout),
-            || elapsed.get(),
-            |poll_timeout| {
-                poll_timeouts.push(poll_timeout);
-                poll_count.set(poll_count.get() + 1);
-                elapsed.set(if poll_count.get() == 1 {
-                    capped_poll
-                } else {
-                    timeout
-                });
-                0
-            },
-            || Ok(None),
-        )
-        .unwrap();
-
-        assert_eq!(event, Some(TerminalEvent::Timeout));
-        assert_eq!(poll_count.get(), 2);
-        assert_eq!(poll_timeouts, [i32::MAX, i32::MAX]);
-    }
-
-    #[test]
-    fn interrupted_resize_child_probe() {
-        if std::env::var(RESIZE_PROBE_ENV).as_deref() != Ok("1") {
-            return;
-        }
-        SIGWINCH_RECEIVED.store(true, std::sync::atomic::Ordering::SeqCst);
-        assert_eq!(
-            read_error_event(
-                std::io::Error::from_raw_os_error(libc::EINTR),
-                DisplayStream::Stdout,
-                true,
-                &[false; READLINE_SIGNALS.len()],
-            )
-            .unwrap(),
-            TerminalEvent::SignalResize {
-                signal: libc::SIGWINCH,
-                size: TerminalSize {
-                    columns: RESIZE_COLUMNS,
-                    rows: RESIZE_ROWS,
-                },
-            }
-        );
-        assert_eq!(
-            read_error_event(
-                std::io::Error::from_raw_os_error(libc::EINTR),
-                DisplayStream::Stdout,
-                true,
-                &[false; READLINE_SIGNALS.len()],
-            )
-            .unwrap(),
-            TerminalEvent::Wakeup,
-            "the pending resize is consumed once"
-        );
-    }
-
-    #[test]
-    fn interrupted_read_reports_pending_resize_from_pty() {
-        use std::os::fd::{FromRawFd, OwnedFd};
-        use std::process::{Command, Stdio};
-
-        let mut master = -1;
-        let mut slave = -1;
-        let size = libc::winsize {
-            ws_row: RESIZE_ROWS,
-            ws_col: RESIZE_COLUMNS,
-            ws_xpixel: 0,
-            ws_ypixel: 0,
-        };
-        assert_eq!(
-            unsafe {
-                libc::openpty(
-                    &mut master,
-                    &mut slave,
-                    std::ptr::null_mut(),
-                    std::ptr::null(),
-                    &size,
-                )
-            },
-            0,
-            "open PTY for isolated resize-error probe"
-        );
-        let _master = unsafe { OwnedFd::from_raw_fd(master) };
-        let slave = unsafe { OwnedFd::from_raw_fd(slave) };
-        let output = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "terminal::tests::interrupted_resize_child_probe",
-                "--exact",
-                "--nocapture",
-            ])
-            .env(RESIZE_PROBE_ENV, "1")
-            .stdin(Stdio::from(slave))
-            .output()
-            .expect("spawn isolated resize-error probe");
-        assert!(
-            output.status.success(),
-            "resize-error probe failed: {:?}\n{}\n{}",
-            output.status,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-
-    #[test]
-    fn interrupted_poll_or_read_without_caught_event_yields_wakeup() {
-        // Without a pending caught event, syscall EINTR yields an early wake;
-        // the isolated child probe above covers pending SIGWINCH.
-        assert_eq!(
-            read_error_event(
-                std::io::Error::from_raw_os_error(libc::EINTR),
-                DisplayStream::Stdout,
-                true,
-                &[false; READLINE_SIGNALS.len()],
-            )
-            .unwrap(),
-            TerminalEvent::Wakeup
-        );
-        assert_eq!(
-            read_error_event(
-                std::io::Error::from_raw_os_error(libc::EIO),
-                DisplayStream::Stdout,
-                false,
-                &[false; READLINE_SIGNALS.len()],
-            )
-            .unwrap_err()
-            .raw_os_error(),
-            Some(libc::EIO),
-            "other I/O errors must not become timeouts"
-        );
-    }
-
-    #[test]
-    fn synthetic_eight_bit_mode_prepares_strip_flags_by_character_size_and_meta() {
-        unsafe {
-            let mut cs8: libc::termios = std::mem::zeroed();
-            cs8.c_cflag = libc::CS8;
-            cs8.c_iflag = libc::ISTRIP | libc::INPCK | libc::IXON;
-            prepare_readline_termios(&mut cs8, false);
-            assert_eq!(cs8.c_iflag & libc::ISTRIP, 0, "CS8 must clear ISTRIP");
-            assert_eq!(cs8.c_iflag & libc::INPCK, 0, "CS8 must clear INPCK");
-
-            let mut cs7: libc::termios = std::mem::zeroed();
-            cs7.c_cflag = libc::CS7;
-            cs7.c_iflag = libc::ISTRIP | libc::INPCK;
-            prepare_readline_termios(&mut cs7, false);
-            assert_ne!(cs7.c_iflag & libc::ISTRIP, 0);
-            assert_ne!(cs7.c_iflag & libc::INPCK, 0);
-
-            prepare_readline_termios(&mut cs7, true);
-            assert_eq!(cs7.c_iflag & libc::ISTRIP, 0, "CS7+meta must clear ISTRIP");
-            assert_eq!(cs7.c_iflag & libc::INPCK, 0, "CS7+meta must clear INPCK");
-        }
-    }
 }

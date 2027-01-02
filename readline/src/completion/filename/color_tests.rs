@@ -55,8 +55,7 @@ fn assert_ls(
     );
     let metadata = FilenameMetadata::Filesystem {
         path: path.to_path_buf(),
-        kind,
-        alias: false,
+        kind: Some(kind),
     };
     assert_eq!(
         filename_ls_color_code(prefix, &replacement, Some(&metadata), spec).as_deref(),
@@ -131,8 +130,7 @@ fn regular_file_color_suffix_uses_path_bytes_not_display_escapes() {
     fs::write(&path, b"").expect("write regular-file fixture");
     let metadata = FilenameMetadata::Filesystem {
         path,
-        kind: CompletionFileKind::RegularFile,
-        alias: false,
+        kind: Some(CompletionFileKind::RegularFile),
     };
     for (spec, expected) in [
         ("*\x07=32:fi=31", "32"),
@@ -167,8 +165,7 @@ fn regular_file_color_suffix_keys_accept_escaped_delimiters_and_non_utf8_bytes()
         fs::write(&path, b"").expect("write regular-file fixture");
         let metadata = FilenameMetadata::Filesystem {
             path,
-            kind: CompletionFileKind::RegularFile,
-            alias: false,
+            kind: Some(CompletionFileKind::RegularFile),
         };
         assert_eq!(
             filename_ls_color_code(b"al", name, Some(&metadata), spec).as_deref(),
@@ -767,10 +764,9 @@ fn filesystem_orphan_symlink_colors_prefer_or_over_ln() {
     let link = os_bytes_owned(dir.path().join("match-link").as_os_str()).unwrap();
     let orphan_metadata = FilenameMetadata::Filesystem {
         path: dir.path().join("match-orphan"),
-        kind: CompletionFileKind::Symlink {
+        kind: Some(CompletionFileKind::Symlink {
             to_directory: false,
-        },
-        alias: false,
+        }),
     };
     for (spec, expected) in [
         ("ln=36:or=31:fi=34", "31"),
@@ -1342,8 +1338,7 @@ fn hardlinked_regular_files_use_measured_mh_fallback_and_precedence() {
             let replacement = os_bytes_owned(path.as_os_str()).expect("path bytes");
             let metadata = FilenameMetadata::Filesystem {
                 path: path.to_path_buf(),
-                kind: CompletionFileKind::RegularFile,
-                alias: false,
+                kind: Some(CompletionFileKind::RegularFile),
             };
             assert_ls(
                 path,
@@ -1384,8 +1379,7 @@ fn hardlinked_executable_files_keep_ex_class() {
         let replacement = os_bytes_owned(path.as_os_str()).expect("path bytes");
         let metadata = FilenameMetadata::Filesystem {
             path: path.clone(),
-            kind: CompletionFileKind::Executable,
-            alias: false,
+            kind: Some(CompletionFileKind::Executable),
         };
         assert_ls(
             &path,
@@ -1470,10 +1464,9 @@ fn multihardlink_visible_links_use_mh_for_regular_file_targets() {
         );
         let metadata = FilenameMetadata::Filesystem {
             path: path.clone(),
-            kind: CompletionFileKind::Symlink {
+            kind: Some(CompletionFileKind::Symlink {
                 to_directory: false,
-            },
-            alias: false,
+            }),
         };
         assert_eq!(
             filename_ls_color_code(b"mat", &replacement, Some(&metadata), spec).as_deref(),

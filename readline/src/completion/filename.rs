@@ -42,18 +42,17 @@ pub(super) struct DirectoryCompletion {
 pub(crate) enum FilenameMetadata {
     Annotated(CompletionFileKind),
     Filesystem {
+        /// Original entry path retained for filesystem coloring.
         path: PathBuf,
-        kind: CompletionFileKind,
-        /// True when `rewrite_filename_entry` changed the visible basename.
-        /// Only then does default classification stat the visible spelling;
-        /// unrewritten rows keep the cached kind.
-        alias: bool,
+        /// Cached only when `rewrite_filename_entry` kept the basename.
+        /// Rewritten basenames are classified from their visible spelling.
+        kind: Option<CompletionFileKind>,
     },
 }
 
 impl FilenameMetadata {
     pub(crate) fn is_basename_rewritten(&self) -> bool {
-        matches!(self, Self::Filesystem { alias: true, .. })
+        matches!(self, Self::Filesystem { kind: None, .. })
     }
 }
 
@@ -408,21 +407,31 @@ where
                         return None;
                     }
                     let alias = name != original;
-                    let (mut is_directory, metadata) = if preserve_metadata || alias {
+                    let (mut is_directory, metadata) = if preserve_metadata && !alias {
                         let path = dir.join(&os_name);
                         let kind = CompletionFileKind::read(&path);
                         (
                             kind.is_directory(),
-                            Some(FilenameMetadata::Filesystem { path, kind, alias }),
+                            Some(FilenameMetadata::Filesystem {
+                                path,
+                                kind: Some(kind),
+                            }),
                         )
                     } else {
-                        // Plain rows retain no kind. Enumeration normally gives
-                        // us the directory bit without another filesystem call.
+                        // Rewritten basenames have no reusable kind: classify
+                        // their visible spelling below. Enumeration normally
+                        // gives us the original entry's directory bit without
+                        // another filesystem call.
+                        let alias_path = alias.then(|| dir.join(&os_name));
                         let directory = match entry.and_then(|entry| entry.file_type().ok()) {
                             Some(ty) if !ty.is_symlink() => ty.is_dir(),
-                            _ => dir.join(&os_name).is_dir(),
+                            _ => alias_path
+                                .as_deref()
+                                .map_or_else(|| dir.join(&os_name).is_dir(), Path::is_dir),
                         };
-                        (directory, None)
+                        let metadata = alias_path
+                            .map(|path| FilenameMetadata::Filesystem { path, kind: None });
+                        (directory, metadata)
                     };
                     if directories_only && !is_directory {
                         return None;
@@ -658,9 +667,7 @@ fn filename_stat_kind(
         // A rewritten basename (alias) has no cached kind: it falls back to
         // the visible spelling so GNU Readline 8.3-p6 and Sushline both
         // treat a missing alias as a non-directory.
-        Some(FilenameMetadata::Filesystem { kind, alias, .. }) => {
-            ((!*alias).then_some(*kind), &[][..])
-        }
+        Some(FilenameMetadata::Filesystem { kind, .. }) => (*kind, &[][..]),
         None => (None, word),
     };
     let path = completion_replacement_path(word, replacement);
@@ -716,7 +723,11 @@ pub(super) fn cached_filename_listing_marks_directory(
     mark_directories_override: Option<bool>,
 ) -> bool {
     let kind = match metadata {
-        FilenameMetadata::Annotated(kind) | FilenameMetadata::Filesystem { kind, .. } => *kind,
+        FilenameMetadata::Annotated(kind) => *kind,
+        FilenameMetadata::Filesystem {
+            kind: Some(kind), ..
+        } => *kind,
+        FilenameMetadata::Filesystem { kind: None, .. } => return false,
     };
     kind.listing_marks_directory(opts, mark_directories_override)
 }
@@ -1022,6 +1033,62 @@ mod tests {
         }
     }
 
+    #[test]
+    fn rewritten_filename_entries_classify_the_visible_alias() {
+        let dir = tempfile::tempdir().expect("alias fixture");
+        fs::create_dir(dir.path().join("source-dir")).expect("source directory");
+        fs::write(dir.path().join("source-file"), b"").expect("source file");
+        fs::create_dir(dir.path().join("visible-dir")).expect("visible directory");
+        struct Rewrite;
+        impl Hooks for Rewrite {
+            fn rewrite_filename_entry(
+                &mut self,
+                name: &[u8],
+                _editor: &mut crate::hooks::HookEditor<'_>,
+            ) -> Option<Vec<u8>> {
+                match name {
+                    b"source-dir" => Some(b"missing-dir".to_vec()),
+                    b"source-file" => Some(b"visible-dir".to_vec()),
+                    b"visible-dir" => Some(b"not-visible".to_vec()),
+                    _ => None,
+                }
+            }
+        }
+        let mut hooks = Rewrite;
+        let opts = test_options();
+        for (prefix, alias, is_directory) in [
+            (b"miss".as_slice(), "missing-dir", false),
+            (b"vis", "visible-dir", true),
+        ] {
+            let mut word = os_bytes_owned(dir.path().as_os_str()).expect("directory path bytes");
+            word.push(std::path::MAIN_SEPARATOR as u8);
+            word.extend_from_slice(prefix);
+            let response = complete_filenames_bytes(&word, &opts, &mut hooks);
+            assert_eq!(response.candidates.len(), 1);
+            let candidate = &response.candidates[0];
+            assert_eq!(
+                candidate.replacement_bytes(),
+                os_bytes_owned(dir.path().join(alias).as_os_str()).unwrap()
+            );
+            let metadata = candidate.filename_metadata();
+            assert!(metadata.is_some_and(FilenameMetadata::is_basename_rewritten));
+            let directory = crate::hooks::with_detached_hook_editor(|editor| {
+                filename_directory_completion(
+                    &word,
+                    candidate.replacement_bytes(),
+                    &opts,
+                    metadata,
+                    &mut (),
+                    None,
+                    editor,
+                )
+            })
+            .is_some();
+            assert_eq!(directory, is_directory);
+            assert_eq!(response.options.nospace, is_directory);
+        }
+    }
+
     #[cfg(windows)]
     #[test]
     fn windows_paths_preserve_separators_in_lookup_and_replacement() {
@@ -1192,38 +1259,6 @@ mod tests {
             filename_display_name(&format!("{parent}\\folder\\").into_bytes()),
             "folder"
         );
-        struct Rewrite;
-        impl Hooks for Rewrite {
-            fn rewrite_filename_entry(
-                &mut self,
-                name: &[u8],
-                _editor: &mut crate::hooks::HookEditor<'_>,
-            ) -> Option<Vec<u8>> {
-                (name == b"folder").then(|| b"shown-dir".to_vec())
-            }
-        }
-        let alias_word = format!("{parent}\\shown").into_bytes();
-        let alias = format!("{parent}\\shown-dir").into_bytes();
-        let response = complete_filenames_bytes(&alias_word, &opts, &mut Rewrite);
-        assert_eq!(response.candidates.len(), 1);
-        assert_eq!(response.candidates[0].replacement_bytes(), alias);
-        // The visible alias does not exist, so it classifies as a
-        // non-directory even though the original is a directory.
-        assert!(
-            crate::hooks::with_detached_hook_editor(|editor| {
-                filename_directory_completion(
-                    &alias_word,
-                    &alias,
-                    &opts,
-                    response.candidates[0].filename_metadata(),
-                    &mut (),
-                    None,
-                    editor,
-                )
-            })
-            .is_none()
-        );
-
         opts.mark_directories = false;
         let response = complete_directories_bytes(&word, &opts);
         assert_eq!(response.candidates[0].replacement_bytes(), expected);
